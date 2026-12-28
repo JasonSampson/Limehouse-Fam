@@ -448,7 +448,7 @@ function renderRoleCard(role, fallbackName) {
               </span>
               <span class="role-kpi-row-right">
                 ${bandPillCeo(k.band, k.hasData)}
-                <span class="${k.hasData ? `actual-${k.band}` : ""}">${k.hasData ? formatCurrency(k.payoutUsd) : ""}</span>
+                <span class="${k.hasData ? `actual-${k.band}` : ""}">${k.hasData && !(k.definition && k.perKpiMax === 0) ? formatCurrency(k.payoutUsd) : ""}</span>
               </span>
             </div>
           `

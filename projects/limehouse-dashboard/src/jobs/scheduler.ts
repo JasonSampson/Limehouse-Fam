@@ -9,6 +9,7 @@ import {
   runTeamPerformanceKpisSync,
 } from "./cacheRefreshJobs.js";
 import { syncFinancialHistory } from "../buildium/financialHistorySync.js";
+import { recordReconciliationCheck } from "./bookkeepingSync.js";
 import { logError } from "../lib/logger.js";
 
 // In-app scheduler — ADDED 2026-07-18, per Jason directly (relayed from the
@@ -92,6 +93,9 @@ const JOBS: ScheduledJob[] = [
   { name: "security-deposit-withheld", fn: refreshSecurityDepositWithheldCache, intervalMs: 4 * HOUR, initialDelayMs: 60 * 1000 },
   { name: "financial-history", fn: () => syncFinancialHistory().then(() => {}), intervalMs: 6 * HOUR, initialDelayMs: 120 * 1000 },
   { name: "extended-grace", fn: refreshExtendedGraceCache, intervalMs: 2 * HOUR, initialDelayMs: 105 * 1000 },
+  // Hourly on its own, so the day's record reflects how the day ended and no
+  // other job's failure or timing can leave a day out.
+  { name: "reconciliation-check", fn: () => recordReconciliationCheck(), intervalMs: HOUR, initialDelayMs: 150 * 1000 },
   { name: "google-reviews", fn: refreshGoogleReviewsCache, intervalMs: 6 * HOUR, initialDelayMs: 135 * 1000 },
 ];
 

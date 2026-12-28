@@ -56,7 +56,7 @@ import { scoreRole, scoreBand, BAND_POINTS, type KpiInput, type KpiScoreResult, 
 const ROLE_DISPLAY_NAMES: Record<string, string> = {
   portfolio_manager: "Portfolio Manager",
   portfolio_assistant: "Portfolio Assistant",
-  bookkeeper: "Bookkeeper",
+  bookkeeper: "Bookkeeping Coordinator",
   leasing_specialist: "Leasing Specialist",
   marketing_specialist: "Marketing Specialist",
   administrative_assistant: "Administrative Assistant",
@@ -65,7 +65,6 @@ const ROLE_DISPLAY_NAMES: Record<string, string> = {
 
 const CEO_VIEW_ROLE_DISPLAY_NAME_OVERRIDES: Record<string, string> = {
   portfolio_assistant: "Assistant Property Manager",
-  bookkeeper: "Bookkeeping Coordinator",
 };
 
 // CEO View only ever had PM / APM / BC role-category rollups per the

@@ -129,7 +129,33 @@ const holidayCacheByYear = new Map<number, Set<string>>();
 function isFederalHoliday(year: number, month: number, day: number): boolean {
   if (!holidayCacheByYear.has(year)) holidayCacheByYear.set(year, federalHolidaysForYear(year));
   const dateKey = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  // New Year's Day on a Saturday is observed on Friday, December 31 — which
+  // belongs to the year before the one whose holiday list holds it.
+  if (month === 12 && day === 31 && new Date(Date.UTC(year + 1, 0, 1)).getUTCDay() === 6) return true;
   return holidayCacheByYear.get(year)!.has(dateKey);
+}
+
+// "YYYY-MM-DD" helpers: Monday-Friday, excluding federal holidays.
+export function isBusinessDay(date: string): boolean {
+  const [year, month, day] = date.split("-").map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return weekday !== 0 && weekday !== 6 && !isFederalHoliday(year, month, day);
+}
+
+function stepDays(date: string, step: 1 | -1): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + step * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function previousBusinessDay(date: string): string {
+  let day = stepDays(date, -1);
+  while (!isBusinessDay(day)) day = stepDays(day, -1);
+  return day;
+}
+
+export function nextBusinessDayOnOrAfter(date: string): string {
+  let day = date;
+  while (!isBusinessDay(day)) day = stepDays(day, 1);
+  return day;
 }
 
 // Elapsed business hours between two instants: only Mon-Fri, only

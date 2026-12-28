@@ -292,7 +292,9 @@ function scoreRoleWithOwnAmounts(role: string, kpiInputs: KpiInput[]): RoleScore
     };
   });
 
-  const paid = kpis.filter((k) => k.hasData && (k.perKpiMax ?? 0) > 0);
+  // With no bonus on any KPI, the role's percent is the share on target.
+  const noBonus = kpiInputs.every((k) => (k.bonusUsd ?? 0) === 0);
+  const paid = kpis.filter((k) => k.hasData && (noBonus || (k.perKpiMax ?? 0) > 0));
   const available = kpiInputs.reduce((sum, k, i) => sum + (kpis[i].hasData ? k.bonusUsd ?? 0 : 0), 0);
   const totalPayoutUsd = roundCurrency(earned);
 
@@ -302,7 +304,13 @@ function scoreRoleWithOwnAmounts(role: string, kpiInputs: KpiInput[]): RoleScore
     originalKpiCount: kpiInputs.length,
     scoredKpiCount: paid.length,
     totalPayoutUsd,
-    percentOfMax: available > 0 ? roundPercent((earned / available) * 100) : 0,
+    percentOfMax: noBonus
+      ? paid.length > 0
+        ? roundPercent((paid.filter((k) => k.band === "best").length / paid.length) * 100)
+        : 0
+      : available > 0
+        ? roundPercent((earned / available) * 100)
+        : 0,
     totalScorePoints: paid.reduce((sum, k) => sum + (k.scorePoints ?? 0), 0),
     maxScorePoints: 3 * paid.length,
     kpis,

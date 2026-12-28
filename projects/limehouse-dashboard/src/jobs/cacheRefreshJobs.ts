@@ -61,6 +61,7 @@ import {
 import { getExcludedPropertyIds } from "../kpi/terminatedProperties.js";
 import { getKpiDefinitionIdsByName, upsertKpiSnapshot } from "../db/kpiRepository.js";
 import { syncBusinessDevelopmentKpis, BDM_ROLE } from "./businessDevelopmentSync.js";
+import { syncBookkeepingKpis, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "./bookkeepingSync.js";
 import { fetchGoogleReviewSummary } from "../google/placesClient.js";
 import { upsertTodaySnapshot } from "../db/googleReviewSnapshots.js";
 
@@ -397,6 +398,18 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
       }
     }
 
+    // Bookkeeping Coordinator, from 2027-Q1 (the daily reconciliation record is
+    // its own hourly job). The first quarter listed is the current one.
+    for (const [index, quarter] of quartersToRefresh(now).entries()) {
+      try {
+        if ((await getKpiDefinitionIdsByName(BOOKKEEPER_ROLE, "Invoice Processing Time", quarter.period)).length > 0) {
+          await syncBookkeepingKpis(writeSnapshotForEveryDisplayGroup, quarter.period, quarter.from, quarter.to, quarter.asOf, index === 0);
+        }
+      } catch (err) {
+        logError("Bookkeeping KPI sync failed", { period: quarter.period, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
     // Portfolio Manager
     const [allUnits, activeLeases, excludedPropertyIds] = await Promise.all([
       fetchActiveManagedUnits(),
@@ -484,15 +497,21 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
     // Bookkeeper
     const vendors = await fetchVendors();
     const vendorCompliance = summarizeVendorCompliance(vendors);
-    await writeSnapshotForEveryDisplayGroup(
-      "bookkeeper", "Vendor Compliance", period, periodStart, periodEnd,
-      vendorCompliance.compliancePercent !== null, vendorCompliance.compliancePercent, 100, true, "buildium"
-    );
+    // From 2027 every bookkeeping figure is computed above, on its own.
+    const olderBookkeeping = period < BOOKKEEPING_2027;
+    if (olderBookkeeping) {
+      await writeSnapshotForEveryDisplayGroup(
+        "bookkeeper", "Vendor Compliance", period, periodStart, periodEnd,
+        vendorCompliance.compliancePercent !== null, vendorCompliance.compliancePercent, 100, true, "buildium"
+      );
+    }
     const nineNine = summarize1099Compliance(vendors);
-    await writeSnapshotForEveryDisplayGroup(
-      "bookkeeper", "1099 Compliance", period, periodStart, periodEnd,
-      nineNine.compliancePercent !== null, nineNine.compliancePercent, 100, true, "buildium"
-    );
+    if (olderBookkeeping) {
+      await writeSnapshotForEveryDisplayGroup(
+        "bookkeeper", "1099 Compliance", period, periodStart, periodEnd,
+        nineNine.compliancePercent !== null, nineNine.compliancePercent, 100, true, "buildium"
+      );
+    }
 
     const bankAccounts = await fetchBankAccounts();
     const reconInputs: ReconciliationAccuracyInput[] = [];
@@ -501,20 +520,24 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
       reconInputs.push({ account, reconcilable, reconciliations });
     }
     const reconciliationAccuracy = summarizeReconciliationAccuracy(reconInputs, periodStart, asOfDate);
-    await writeSnapshotForEveryDisplayGroup(
-      "bookkeeper", "Reconciliation Accuracy", period, periodStart, periodEnd,
-      reconciliationAccuracy.accuracyPercent !== null, reconciliationAccuracy.accuracyPercent, 100, true, "buildium"
-    );
+    if (olderBookkeeping) {
+      await writeSnapshotForEveryDisplayGroup(
+        "bookkeeper", "Reconciliation Accuracy", period, periodStart, periodEnd,
+        reconciliationAccuracy.accuracyPercent !== null, reconciliationAccuracy.accuracyPercent, 100, true, "buildium"
+      );
+    }
 
     const transactionsByLease: Awaited<ReturnType<typeof fetchLeaseTransactions>>[] = [];
     for (const lease of activeLeases) {
       transactionsByLease.push(await fetchLeaseTransactions(String(lease.Id)));
     }
     const rentProcessingAccuracy = summarizeRentProcessingAccuracy(transactionsByLease, periodStart, asOfDate);
-    await writeSnapshotForEveryDisplayGroup(
-      "bookkeeper", "Rent Processing Accuracy", period, periodStart, periodEnd,
-      rentProcessingAccuracy.accuracyPercent !== null, rentProcessingAccuracy.accuracyPercent, 100, true, "buildium"
-    );
+    if (olderBookkeeping) {
+      await writeSnapshotForEveryDisplayGroup(
+        "bookkeeper", "Rent Processing Accuracy", period, periodStart, periodEnd,
+        rentProcessingAccuracy.accuracyPercent !== null, rentProcessingAccuracy.accuracyPercent, 100, true, "buildium"
+      );
+    }
 
     // Leasing Specialist
     let applicantResponseTimelinessPercent: number | null = null;

@@ -9,6 +9,9 @@ import { readWorkbook } from "../lib/xlsxRead.js";
 import { parseTracker, trackerQuarter } from "../kpi/tracker.js";
 import { getLatestTrackerUpload, saveTrackerUpload } from "../db/trackerUploads.js";
 import { loadOwnerLeads, loadPlanConversions, BDM_ROLE } from "../jobs/businessDevelopmentSync.js";
+import { loadInvoiceRows, loadPayoutRows, refreshPayoutKpi, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "../jobs/bookkeepingSync.js";
+import { getPayoutExcuses, savePayoutExcuse, removePayoutExcuse } from "../db/payoutExcuses.js";
+import { getChecks } from "../db/reconciliationChecks.js";
 import { newDoorRows } from "../kpi/businessDevelopment.js";
 import { periodToSnapshotLabel, resolvePeriod, quarterLabelToDateRange, periodEnumSchema, type PeriodKey } from "../kpi/period.js";
 import { logError } from "../lib/logger.js";
@@ -161,6 +164,8 @@ function periodForExplain(quarterParam: unknown): string {
 }
 
 const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
+  "Invoice Processing Time": "Bills whose deadline (due date plus 7 days) fell in this quarter. Late ones are listed first; a bill still unpaid counts as late.",
+  "Owner Disbursement Timeliness": "Owner Draw payouts, one per property. First round by the 12th (later if needed to allow 5 business days after the 5th), second by the 20th, never due on a weekend or holiday. Excused payouts are left out of the figure.",
   "Comebacks": "New owners who cancel, back out or are released within 60 days of signing, from the new business tracker.",
   "New Doors Signed": "Leads marked Won/Agreement Signed in LeadSimple's Prospective Owners pipeline, by signing date. Multi-family credit: 2-4 units = 2 doors, 5-9 = 4, 10+ = 6.",
   "Plan-to-Plus Conversions": "Owners whose first Limehouse Plus management fee posted this quarter and who had been paying the Plan fee for more than 45 days before it. A new client who switches within 45 days is not a conversion. Counted once per owner.",
@@ -269,6 +274,38 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
     if (sheetRows) {
       res.json({ kpiName, formula: "From your uploaded new business tracker spreadsheet.", rows: sheetRows, source: "spreadsheet" });
       return;
+    }
+    if (role === BOOKKEEPER_ROLE && periodForExplain(quarterParam) >= BOOKKEEPING_2027) {
+      if (kpiName === "Reconciliation Accuracy") {
+        res.json({
+          kpiName,
+          formula:
+            "Each business day, whether every account was reconciled through the previous business day. A day counts only if all of them were.",
+          columns: "reconciliationDays",
+          rows: await getChecks(from, to),
+        });
+        return;
+      }
+      if (kpiName === "Invoice Processing Time") {
+        const [rows, vendors] = await Promise.all([loadInvoiceRows(from, to), fetchVendors()]);
+        const names = new Map(
+          vendors.map((v) => [v.Id, v.CompanyName || `${v.FirstName ?? ""} ${v.LastName ?? ""}`.trim()])
+        );
+        res.json({ kpiName, formula, rows: rows.map((r) => ({ ...r, vendor: names.get(r.vendorId ?? -1) ?? "—" })) });
+        return;
+      }
+      if (kpiName === "Owner Disbursement Timeliness") {
+        const [rows, properties] = await Promise.all([loadPayoutRows(from, to), fetchProperties()]);
+        const addresses = propertyAddressById(properties);
+        res.json({
+          kpiName,
+          formula,
+          rows: rows.map((r) => ({ ...r, address: addresses.get(String(r.propertyId)) ?? String(r.propertyId) })),
+          excuses: await getPayoutExcuses(from, to),
+          canExcuse: (req as AuthedRequest).user!.permissions.includes(OVERRIDE_PERMISSION),
+        });
+        return;
+      }
     }
     switch (kpiName) {
       case "Comebacks": {
@@ -596,6 +633,65 @@ teamPerformanceRoutes.delete("/api/team-performance/entries/:id", requireLogin, 
   }
   await removeEntry(id, req.user!.id);
   res.json({ ok: true });
+}));
+
+// Excusing an owner payout date for a cause outside our control. Same rights
+// as overriding a figure. The quarter's score is recalculated straight away.
+const excuseBodySchema = z.object({
+  date: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+  reason: z.string().trim().min(1).max(500),
+});
+
+const quarterOfDate = (date: string) => `${date.slice(0, 4)}-Q${Math.floor((Number(date.slice(5, 7)) - 1) / 3) + 1}`;
+
+// The excuse is already saved by now, so a failed recalculation is reported
+// rather than thrown.
+async function refreshAfterExcuse(date: string): Promise<boolean> {
+  try {
+    await refreshPayoutKpi(quarterOfDate(date));
+    return true;
+  } catch (err) {
+    logError("Payout figure refresh after an excuse failed", { date, error: String(err) });
+    return false;
+  }
+}
+
+teamPerformanceRoutes.post("/api/team-performance/payout-excuses", requireLogin, requirePermission("dashboard.team_performance.view"), requirePermission(OVERRIDE_PERMISSION), asyncHandler(async (req: AuthedRequest, res) => {
+  if (!canViewRole(req.user!.permissions, BOOKKEEPER_ROLE)) {
+    res.status(403).json({ error: "You don't have permission to change this role." });
+    return;
+  }
+  const parsed = excuseBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Pick a date and type a short reason." });
+    return;
+  }
+  const { date, reason } = parsed.data;
+  if (quarterOfDate(date) < FIRST_EDITABLE_PERIOD || date > new Date().toISOString().slice(0, 10)) {
+    res.status(400).json({ error: "Only payouts from 2027 up to today can be excused." });
+    return;
+  }
+  const { from, to } = quarterLabelToDateRange(quarterOfDate(date));
+  if (!(await loadPayoutRows(from, to)).some((r) => r.date === date && !r.onTime)) {
+    res.status(400).json({ error: "No late or reversed payout on that date." });
+    return;
+  }
+  await savePayoutExcuse(date, reason, req.user!.id);
+  res.json({ ok: true, refreshed: await refreshAfterExcuse(date) });
+}));
+
+teamPerformanceRoutes.delete("/api/team-performance/payout-excuses/:id", requireLogin, requirePermission("dashboard.team_performance.view"), requirePermission(OVERRIDE_PERMISSION), asyncHandler(async (req: AuthedRequest, res) => {
+  if (!canViewRole(req.user!.permissions, BOOKKEEPER_ROLE)) {
+    res.status(403).json({ error: "You don't have permission to change this role." });
+    return;
+  }
+  const id = Number(req.params.id);
+  const date = Number.isInteger(id) && id > 0 ? await removePayoutExcuse(id, req.user!.id) : null;
+  if (!date) {
+    res.status(404).json({ error: "That excuse no longer exists." });
+    return;
+  }
+  res.json({ ok: true, refreshed: await refreshAfterExcuse(date) });
 }));
 
 // The new business tracker spreadsheet, sent as the raw file. Everything on it

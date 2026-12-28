@@ -5,7 +5,7 @@
 const ROLE_TAB_ORDER = [
   "Portfolio Manager",
   "Portfolio Assistant",
-  "Bookkeeper",
+  "Bookkeeping Coordinator",
   "Leasing Specialist",
   "Marketing Specialist",
   "Administrative Assistant",
@@ -318,7 +318,7 @@ function renderQuarterlyTrend(role) {
           <div class="quarterly-trend-bar-track">
             <div class="quarterly-trend-bar ${trendBarBandClass(t.percentOfMax)}" style="height:${heightPx}px;"></div>
           </div>
-          <span class="quarterly-trend-bar-label">${formatQuarterLabelShort(t.period)}<br>${formatCurrency(t.totalPayoutUsd)}</span>
+          <span class="quarterly-trend-bar-label">${formatQuarterLabelShort(t.period)}${isNoBonusRole(role) ? "" : `<br>${formatCurrency(t.totalPayoutUsd)}`}</span>
         </div>
       `;
     })
@@ -370,6 +370,8 @@ function renderRoleDetail(roleDisplayName) {
   // the role total evenly, so any KPI's perKpiMax is the role-level figure.
   const ownAmounts = new Set(role.kpis.map((k) => k.perKpiMax)).size > 1 || role.kpis.some((k) => k.definition);
   const perKpiMax = role.kpis[0]?.perKpiMax ?? 0;
+  const noBonus = isNoBonusRole(role);
+  const onTarget = role.kpis.filter((k) => k.hasData && k.band === "best").length;
   const period = tpRolesData.period;
   const currentQuarter = currentQuarterLabel();
   const editable = tpRolesData.canOverride && period >= FIRST_EDITABLE_PERIOD && period <= currentQuarter;
@@ -393,7 +395,9 @@ function renderRoleDetail(roleDisplayName) {
       ${ringGaugeHtml({ canvasId: ringCanvasId, percent: role.percentOfMax, size: 84, color: ringColorForTeamPerformance(role.percentOfMax) })}
       <div class="role-detail-top-text">
         <p class="role-name-heading">${escapeHtml(roleDisplayName)}</p>
-        <p class="role-summary-line" style="margin-bottom:0;">${role.kpis.length} accountability KPIs · $${formatNumber(role.maxBonusUsd)} max quarterly bonus</p>
+        <p class="role-summary-line" style="margin-bottom:0;">${role.kpis.length} accountability KPIs · ${
+          noBonus ? "reviewed at year end, no quarterly bonus" : `$${formatNumber(role.maxBonusUsd)} max quarterly bonus`
+        }</p>
       </div>
     </div>
 
@@ -407,20 +411,20 @@ function renderRoleDetail(roleDisplayName) {
           <th>Target</th>
           <th>Actual</th>
           <th>Score</th>
-          <th>Payout</th>
+          ${noBonus ? "" : "<th>Payout</th>"}
         </tr>
       </thead>
       <tbody>
-        ${role.kpis.map((k, i) => renderKpiRow(k, i, editable)).join("")}
+        ${role.kpis.map((k, i) => renderKpiRow(k, i, editable, noBonus)).join("")}
       </tbody>
     </table>
 
     <div class="bonus-summary">
-      <p class="section-title" style="margin-bottom:6px;">Quarterly Bonus Estimate</p>
-      <p class="role-summary-line">${summaryLine}</p>
+      <p class="section-title" style="margin-bottom:6px;">${noBonus ? "This Quarter" : "Quarterly Bonus Estimate"}</p>
+      <p class="role-summary-line">${noBonus ? `${role.scoredKpiCount} of ${role.kpis.length} KPIs have data` : summaryLine}</p>
       <div class="big-row">
-        <span class="big">${formatCurrency(role.totalPayoutUsd)}</span>
-        <span style="font-size:14px;color:var(--text-muted);font-weight:600;">of ${formatCurrency(role.maxBonusUsd)} max</span>
+        <span class="big">${noBonus ? `${onTarget} of ${role.scoredKpiCount}` : formatCurrency(role.totalPayoutUsd)}</span>
+        <span style="font-size:14px;color:var(--text-muted);font-weight:600;">${noBonus ? "on target" : `of ${formatCurrency(role.maxBonusUsd)} max`}</span>
       </div>
     </div>
     ${legendHtml}
@@ -483,10 +487,16 @@ function doorsTakenOff(roleDisplayName) {
   return role?.kpis.find((k) => k.kpiName === "Comebacks")?.override?.doorsRemoved ?? 0;
 }
 
-function renderKpiRow(k, index, editable) {
+// From 2027 a role may carry no bonus at all; its KPIs inform a year-end review.
+function isNoBonusRole(role) {
+  return role.kpis.length > 0 && role.maxBonusUsd === 0 && role.kpis.some((k) => k.definition);
+}
+
+function renderKpiRow(k, index, editable, noBonus) {
   const badges = k.sourceSystem.map((source) => `<span class="kpi-badge">${SOURCE_BADGE[source] ?? escapeHtml(source)}</span>`).join("");
   const note = KPI_NOTE[k.kpiName] && !k.definition ? `<span class="kpi-note">${KPI_NOTE[k.kpiName]}</span>` : "";
-  const name = KPIS_WITHOUT_DRILLDOWN.has(k.kpiName)
+  // 1099s are marked by hand from 2027, so there are no records to open.
+  const name = KPIS_WITHOUT_DRILLDOWN.has(k.kpiName) || (k.definition && k.kpiName === "1099 Compliance")
     ? `<span class="kpi-name">${escapeHtml(k.kpiName)}</span>`
     : `<span class="kpi-name-link" data-kpi-name="${escapeHtml(k.kpiName)}">${escapeHtml(k.kpiName)} ›</span>`;
   const definition = k.definition ? `<div class="kpi-definition">${escapeHtml(k.definition)}</div>` : "";
@@ -510,7 +520,7 @@ function renderKpiRow(k, index, editable) {
       <td data-label="Target">${formatKpiTarget(k)}</td>
       <td data-label="Actual" class="${actualClass}">${formatKpiActual(k)}${renderTypedFigures(k, index, editable)}</td>
       <td data-label="Score">${scorePill(k)}</td>
-      <td data-label="Payout" class="${actualClass}">${payout}</td>
+      ${noBonus ? "" : `<td data-label="Payout" class="${actualClass}">${payout}</td>`}
     </tr>
   `;
 }
@@ -534,6 +544,10 @@ function renderTypedFigures(k, index, editable) {
   const doorsNote =
     doorsOff > 0 && (k.kpiName !== "New Doors Signed" || !k.override)
       ? `<div class="kpi-typed">${doorsOff} doors taken off${k.kpiName === "Comebacks" ? " New Doors" : " for comebacks"}</div>`
+      : "";
+  const markByHand =
+    k.definition && k.kpiName === "1099 Compliance" && !k.override
+      ? `<div class="kpi-typed">Mark it once sent: 100 means all were sent on time</div>`
       : "";
   const notCalculated =
     KPIS_NOT_CALCULATED.has(k.kpiName) && !k.override && !k.sheet
@@ -580,7 +594,7 @@ function renderTypedFigures(k, index, editable) {
       }`;
   }
   const override = editable ? `<div><button class="kpi-link-button" data-add-entry="${index}">Override</button></div>` : "";
-  return sheetNote + doorsNote + notCalculated + override;
+  return sheetNote + doorsNote + notCalculated + markByHand + override;
 }
 
 function currentQuarterLabel() {
@@ -631,6 +645,7 @@ function entryValueLabel(kpi) {
   if (kpi.entryMode === "monthly") return "Count for that month";
   if (kpi.kpiName === "Comebacks") return "Total comebacks this quarter (replaces any earlier entry)";
   if (kpi.kpiName === "New Doors Signed") return "Final doors for the quarter, after any comebacks";
+  if (kpi.unit === "percent") return "Percent for the quarter (0-100)";
   return "Number for the quarter";
 }
 
@@ -713,6 +728,29 @@ function openEntryModal(role, kpi) {
 
 // Column definitions per KPI — different KPIs show different underlying
 // record shapes (units, leases, vendors, bank accounts, transactions).
+const BOOKKEEPING_EXPLAIN_COLUMNS = {
+  reconciliationDays: [
+    { label: "Day", render: (r) => formatMMDDYYYY(r.date) },
+    { label: "Account", key: "accountName" },
+    { label: "Reconciled through", render: (r) => (r.reconciledThrough ? formatMMDDYYYY(r.reconciledThrough) : "never") },
+    { label: "Current", render: (r) => (r.isCurrent ? "yes" : "no") },
+  ],
+  "Invoice Processing Time": [
+    { label: "Vendor", key: "vendor" },
+    { label: "Due", render: (r) => formatMMDDYYYY(r.dueDate) },
+    { label: "Paid", render: (r) => (r.paidDate ? formatMMDDYYYY(r.paidDate) : "not paid") },
+    { label: "Days after due", key: "daysAfterDue" },
+    { label: "On time", render: (r) => (r.onTime ? "yes" : "no") },
+  ],
+  "Owner Disbursement Timeliness": [
+    { label: "Property", key: "address" },
+    { label: "Sent", render: (r) => formatMMDDYYYY(r.date) },
+    { label: "Amount", render: (r) => formatCurrency(r.amount) },
+    { label: "Round", key: "round" },
+    { label: "On time", render: (r) => (r.excused ? `excused: ${r.excused}` : r.onTime ? "yes" : "no") },
+  ],
+};
+
 const SHEET_EXPLAIN_COLUMNS = {
   "New Doors Signed": [
     { label: "Owner", key: "owner" },
@@ -1238,15 +1276,20 @@ function wireKpiNameClicks() {
             tpRolesData.roles.find((r) => r.roleDisplayName === tpActiveRole)?.role ?? ""
           )}`
         );
-        const columns = (result.source === "spreadsheet" ? SHEET_EXPLAIN_COLUMNS : KPI_EXPLAIN_COLUMNS)[kpiName] ?? [];
+        const columns =
+          BOOKKEEPING_EXPLAIN_COLUMNS[result.columns ?? kpiName] ??
+          (result.source === "spreadsheet" ? SHEET_EXPLAIN_COLUMNS : KPI_EXPLAIN_COLUMNS)[kpiName] ??
+          [];
         openDrillDownModal({
           title: resolveKpiTitle(kpiName, result),
-          subtitle: buildKpiSubtitle(kpiName, result),
-          note: buildKpiNote(kpiName, result),
+          // The older subtitle and note describe the monthly method.
+          subtitle: result.columns ? undefined : buildKpiSubtitle(kpiName, result),
+          note: result.columns ? result.formula : buildKpiNote(kpiName, result),
           columns,
           rows: result.rows,
           emptyText: "No records behind this KPI for the selected period.",
         });
+        if (result.excuses) addExcusePanel(result);
       } catch (err) {
         openDrillDownModal({
           title: kpiName,
@@ -1257,6 +1300,83 @@ function wireKpiNameClicks() {
               ? "The data behind this KPI isn't wired up yet — only the score band and payout are live right now."
               : `Couldn't load the data behind this KPI: ${err.message}`,
         });
+      }
+    });
+  });
+}
+
+// Excused payout dates, shown above the Owner Disbursement records, with the
+// Excuse button for people allowed to override.
+function addExcusePanel(result) {
+  const body = document.querySelector("#drill-down-overlay .modal-body");
+  if (!body) return;
+  const excused = new Set(result.excuses.map((e) => e.date));
+  const open = {};
+  for (const r of result.rows) if (!r.onTime && !excused.has(r.date)) open[r.date] = (open[r.date] || 0) + 1;
+
+  const list = result.excuses
+    .map(
+      (e) => `<p class="excuse-line">Excused ${formatMMDDYYYY(e.date)}: ${escapeHtml(e.reason)}${
+        result.canExcuse ? ` <button type="button" class="excuse-remove" data-id="${Number(e.id)}">remove</button>` : ""
+      }</p>`
+    )
+    .join("");
+  const form =
+    result.canExcuse && Object.keys(open).length
+      ? `<form class="excuse-form">
+          <select name="date" aria-label="Payout date">${Object.keys(open)
+            .sort()
+            .map((d) => `<option value="${escapeHtml(d)}">${formatMMDDYYYY(d)} (${open[d]} counted against)</option>`)
+            .join("")}</select>
+          <input name="reason" type="text" maxlength="500" required placeholder="Reason, such as payment processor outage" aria-label="Reason">
+          <button type="submit" class="entry-save">Excuse</button>
+        </form>`
+      : "";
+  if (!list && !form) return;
+
+  const panel = document.createElement("div");
+  panel.className = "excuse-panel";
+  panel.innerHTML = `${list}${form}<p class="entry-error"></p>`;
+  body.prepend(panel);
+  const error = panel.querySelector(".entry-error");
+
+  // Redraw the score, then reopen the records so the change is visible.
+  const redraw = async (response) => {
+    closeDrillDownModal();
+    await loadAndRender();
+    document.querySelector('.kpi-name-link[data-kpi-name="Owner Disbursement Timeliness"]')?.click();
+    if (response.refreshed === false) alert("Saved, but the score didn't recalculate yet. It will on the next refresh.");
+  };
+
+  panel.querySelector(".excuse-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.target.querySelector("button");
+    button.disabled = true;
+    try {
+      await redraw(
+        await apiPost("/api/team-performance/payout-excuses", {
+          date: event.target.elements.date.value,
+          reason: event.target.elements.reason.value,
+        })
+      );
+    } catch (err) {
+      button.disabled = false;
+      error.textContent = err.message;
+    }
+  });
+  panel.querySelectorAll(".excuse-remove").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (!button.dataset.confirming) {
+        button.dataset.confirming = "yes";
+        button.textContent = "click again to remove";
+        return;
+      }
+      button.disabled = true;
+      try {
+        await redraw(await apiDelete(`/api/team-performance/payout-excuses/${button.dataset.id}`));
+      } catch (err) {
+        button.disabled = false;
+        error.textContent = err.message;
       }
     });
   });

@@ -13,7 +13,7 @@ describe("roleDisplayName (team_performance / default)", () => {
   it("maps all 6 known Limehouse roles to their correct human-readable name", () => {
     expect(roleDisplayName("portfolio_manager")).toBe("Portfolio Manager");
     expect(roleDisplayName("portfolio_assistant")).toBe("Portfolio Assistant");
-    expect(roleDisplayName("bookkeeper")).toBe("Bookkeeper");
+    expect(roleDisplayName("bookkeeper")).toBe("Bookkeeping Coordinator");
     expect(roleDisplayName("leasing_specialist")).toBe("Leasing Specialist");
     expect(roleDisplayName("marketing_specialist")).toBe("Marketing Specialist");
     expect(roleDisplayName("administrative_assistant")).toBe("Administrative Assistant");
@@ -56,9 +56,9 @@ describe("roleDisplayName (ceo_view overrides)", () => {
     expect(roleDisplayName("portfolio_assistant", "team_performance")).toBe("Portfolio Assistant");
   });
 
-  it("bookkeeper resolves to 'Bookkeeping Coordinator' under ceo_view but 'Bookkeeper' under team_performance", () => {
+  it("bookkeeper resolves to 'Bookkeeping Coordinator' under ceo_view and under team_performance", () => {
     expect(roleDisplayName("bookkeeper", "ceo_view")).toBe("Bookkeeping Coordinator");
-    expect(roleDisplayName("bookkeeper", "team_performance")).toBe("Bookkeeper");
+    expect(roleDisplayName("bookkeeper", "team_performance")).toBe("Bookkeeping Coordinator");
   });
 
   it("portfolio_manager resolves to the SAME name on both screens (no override needed, matches real vendor data)", () => {

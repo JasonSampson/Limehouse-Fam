@@ -1203,3 +1203,105 @@ export async function fetchBankAccountReconciliations(bankAccountId: number): Pr
     throw err;
   }
 }
+
+// ============================================================================
+// Bookkeeping Coordinator KPIs (from 2027-Q1). Confirmed live 2026-12-28.
+
+export async function hasBankActivity(bankAccountId: number, startDate: string, endDate: string): Promise<boolean> {
+  if (startDate > endDate) return false;
+  for (const window of splitIntoMaxRangeWindows(startDate, endDate)) {
+    const rows = await buildiumGet(
+      `/bankaccounts/${bankAccountId}/transactions?startdate=${window.start}&enddate=${window.end}&limit=1`,
+      z.array(z.object({ Id: z.number() }))
+    );
+    if (rows.length > 0) return true;
+  }
+  return false;
+}
+
+const billTimingSchema = z.object({
+  Id: z.number(),
+  Date: z.string(),
+  DueDate: z.string().nullable(),
+  PaidDate: z.string().nullable(),
+  VendorId: z.number().nullable(),
+  ApprovalStatus: z.string().nullable(),
+});
+
+// Bills that could have a deadline in the window: paid ones by payment date
+// (90 days back to catch early payments, and through TODAY, so a late bill
+// paid after the quarter ended stays counted against it) and unpaid ones by
+// due date. /bills takes one of those two date filters per paid status.
+export async function fetchBillTimings(
+  from: string,
+  to: string
+): Promise<Array<{ vendorId: number | null; billDate: string; dueDate: string; paidDate: string | null }>> {
+  const shift = (date: string, days: number) =>
+    new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  const paid: Array<z.infer<typeof billTimingSchema>> = [];
+  for (const window of splitIntoMaxRangeWindows(shift(from, -90), today > to ? today : to)) {
+    paid.push(
+      ...(await buildiumGetAllPages<z.infer<typeof billTimingSchema>>(
+        `/bills?paidstatus=Paid&frompaiddate=${window.start}&topaiddate=${window.end}`,
+        z.array(billTimingSchema)
+      ))
+    );
+  }
+  const unpaid = await buildiumGetAllPages<z.infer<typeof billTimingSchema>>(
+    `/bills?paidstatus=Unpaid&fromduedate=${shift(from, -7)}&toduedate=${to}`,
+    z.array(billTimingSchema)
+  );
+  return [...paid, ...unpaid]
+    .filter((b) => b.DueDate !== null && b.ApprovalStatus !== "Rejected")
+    .map((b) => ({
+      vendorId: b.VendorId,
+      billDate: b.Date.slice(0, 10),
+      dueDate: b.DueDate!.slice(0, 10),
+      paidDate: b.PaidDate ? b.PaidDate.slice(0, 10) : null,
+    }));
+}
+
+// "Owner Draw" — every owner payout posts here, one line per property.
+const OWNER_DRAW_GL_ACCOUNT_ID = 11;
+
+export async function fetchOwnerPayouts(
+  from: string,
+  to: string
+): Promise<Array<{ date: string; propertyId: number; amount: number; reversed: boolean }>> {
+  const payouts: Array<{ date: string; propertyId: number; amount: number; reversed: boolean }> = [];
+  for (const window of splitIntoMaxRangeWindows(from, to)) {
+    const transactions = await buildiumGetAllPages<z.infer<typeof ownerDrawTransactionSchema>>(
+      `/generalledger/transactions?startdate=${window.start}&enddate=${window.end}&glaccountids=${OWNER_DRAW_GL_ACCOUNT_ID}`,
+      z.array(ownerDrawTransactionSchema)
+    );
+    for (const t of transactions) {
+      // Deposits against the account are corrections, not payouts.
+      if (t.TransactionType === "Deposit") continue;
+      for (const line of t.Journal.Lines) {
+        if (line.GLAccount.Id !== OWNER_DRAW_GL_ACCOUNT_ID || line.AccountingEntity?.AccountingEntityType !== "Rental") continue;
+        payouts.push({
+          date: t.Date.slice(0, 10),
+          propertyId: line.AccountingEntity.Id,
+          amount: line.Amount,
+          reversed: t.TransactionType.startsWith("Reverse"),
+        });
+      }
+    }
+  }
+  return payouts;
+}
+
+const ownerDrawTransactionSchema = z.object({
+  Date: z.string(),
+  TransactionType: z.string(),
+  Journal: z.object({
+    Lines: z.array(
+      z.object({
+        GLAccount: z.object({ Id: z.number() }),
+        Amount: z.number(),
+        AccountingEntity: z.object({ Id: z.number(), AccountingEntityType: z.string() }).nullable(),
+      })
+    ),
+  }),
+});

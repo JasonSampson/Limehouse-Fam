@@ -909,6 +909,57 @@ export async function fetchGeneralLedgerTotals(
   return [...merged.values()];
 }
 
+// Management fee expense accounts on owners' own ledgers, one per service
+// plan: "Mgmnt Fee - Expense- LH Plan" and "Mgmnt Fee Expense - LH Plus Plan".
+// Confirmed live 2026-12-28: every entry is tagged with its Rental property,
+// which is the only record of which plan an owner is on.
+const LH_PLAN_FEE_GL_ACCOUNT_ID = 636974;
+const LH_PLUS_FEE_GL_ACCOUNT_ID = 994379;
+
+// Read from /generalledger/transactions, not /generalledger: the summary
+// endpoint silently leaves out deactivated properties (found 2026-12-28), which
+// would erase an owner's Plan or Plus history and miscount conversions.
+const planFeeTransactionSchema = z.object({
+  Date: z.string(),
+  Journal: z.object({
+    Lines: z.array(
+      z.object({
+        GLAccount: z.object({ Id: z.number() }),
+        Amount: z.number(),
+        AccountingEntity: z.object({ Id: z.number(), AccountingEntityType: z.string() }).nullable(),
+      })
+    ),
+  }),
+});
+
+export async function fetchPlanFeeEntries(
+  startDate: string,
+  endDate: string
+): Promise<Array<{ propertyId: number; date: string; plan: "plan" | "plus" }>> {
+  const entries: Array<{ propertyId: number; date: string; plan: "plan" | "plus" }> = [];
+  for (const window of splitIntoMaxRangeWindows(startDate, endDate)) {
+    const path =
+      `/generalledger/transactions?startdate=${encodeURIComponent(window.start)}` +
+      `&enddate=${encodeURIComponent(window.end)}` +
+      `&glaccountids=${LH_PLAN_FEE_GL_ACCOUNT_ID}&glaccountids=${LH_PLUS_FEE_GL_ACCOUNT_ID}`;
+    const transactions = await buildiumGetAllPages<z.infer<typeof planFeeTransactionSchema>>(
+      path,
+      z.array(planFeeTransactionSchema)
+    );
+    for (const transaction of transactions) {
+      for (const line of transaction.Journal.Lines) {
+        const isPlan = line.GLAccount.Id === LH_PLAN_FEE_GL_ACCOUNT_ID;
+        const isPlus = line.GLAccount.Id === LH_PLUS_FEE_GL_ACCOUNT_ID;
+        const entity = line.AccountingEntity;
+        if ((isPlan || isPlus) && entity?.AccountingEntityType === "Rental" && line.Amount > 0) {
+          entries.push({ propertyId: entity.Id, date: transaction.Date.slice(0, 10), plan: isPlus ? "plus" : "plan" });
+        }
+      }
+    }
+  }
+  return entries;
+}
+
 // Owner Onboarding Fee lookup — ADDED 2026-07-10, per Jason directly: the
 // real signal for "this property has restarted active management" (he
 // confirmed the fee being paid is literally what triggers marketing/photos

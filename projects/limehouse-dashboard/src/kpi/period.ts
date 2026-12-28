@@ -142,3 +142,20 @@ export function quarterLabelToDateRange(label: string): DateRange {
   const quarter = (Number(match[2]) - 1) as 0 | 1 | 2 | 3;
   return quarterRange(year, quarter);
 }
+
+// How long after a quarter ends it keeps being recounted, so a signing or fee
+// entered late (or on the last evening) still lands in the right quarter.
+const CLOSING_DAYS = 14;
+
+// The quarters a refresh should compute now: the current one, plus the one
+// just ended while it is still closing.
+export function quartersToRefresh(now: Date = new Date()): Array<{ period: string; from: string; to: string; asOf: string }> {
+  const today = toDateString(now);
+  const current = periodToSnapshotLabel("this_quarter", now);
+  const quarters = [{ period: current, ...quarterLabelToDateRange(current), asOf: today }];
+  const previous = periodToSnapshotLabel("last_quarter", now);
+  const range = quarterLabelToDateRange(previous);
+  const daysSince = (Date.parse(today) - Date.parse(range.to)) / 86_400_000;
+  if (daysSince <= CLOSING_DAYS) quarters.push({ period: previous, ...range, asOf: range.to });
+  return quarters;
+}

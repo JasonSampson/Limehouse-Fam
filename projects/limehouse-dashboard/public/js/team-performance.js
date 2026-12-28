@@ -1,6 +1,6 @@
-// Tab 2: Team Performance. Admin-only — gated server-side (both the page
-// load itself and /api/team-performance/roles require an Admin session), so
-// this loads directly with no client-side password prompt.
+// Tab 2: Team Performance. Gated server-side: the page and its API need the
+// Team Performance permission, and the API only returns the roles this person
+// is allowed to see.
 
 const ROLE_TAB_ORDER = [
   "Portfolio Manager",
@@ -9,6 +9,7 @@ const ROLE_TAB_ORDER = [
   "Leasing Specialist",
   "Marketing Specialist",
   "Administrative Assistant",
+  "Business Development Manager",
 ];
 
 // ADDED 2026-07-19, per Jason directly, pixel-sampled from the vendor's
@@ -72,7 +73,16 @@ function formatQuarterLabelShort(label) {
 }
 
 // Source-system badge text, matching the vendor's own BD/RE/LS tags.
-const SOURCE_BADGE = { buildium: "BD", rent_engine: "RE", lead_simple: "LS" };
+const SOURCE_BADGE = { buildium: "BD", rent_engine: "RE", lead_simple: "LS", google: "GG" };
+
+// KPIs with no records to open: typed figures, or not calculated yet.
+// No reliable data for these in the company's systems: they come from the
+// tracker spreadsheet where it covers them, or are typed in.
+const KPIS_NOT_CALCULATED = new Set(["Comebacks", "Pipeline Accuracy", "Lead Response Time"]);
+const KPIS_WITHOUT_DRILLDOWN = new Set(["Google Reviews Generated", "Pipeline Accuracy", "Lead Response Time"]);
+
+// Typed figures are accepted from this quarter on (the server enforces it).
+const FIRST_EDITABLE_PERIOD = "2027-Q1";
 
 // Per-KPI short annotation shown next to the source badge — matches the
 // vendor's own "trailing 12 mo" / "as of today" notes. Hardcoded per KPI
@@ -91,7 +101,7 @@ function formatKpiValue(value, unit, { decimals = false } = {}) {
   if (value === null) return "—";
   if (unit === "percent") return `${decimals ? value.toFixed(1) : Math.round(value)}%`;
   if (unit === "days") return `${Math.round(value)}d`;
-  if (unit === "hours") return `${Math.round(value)}h`;
+  if (unit === "hours") return `${decimals && value < 10 ? value.toFixed(1) : Math.round(value)}h`;
   if (unit === "currency") return formatCurrency(value);
   return String(value);
 }
@@ -110,7 +120,14 @@ function formatKpiActual(k) {
 // own tab set exactly (always the current year's 4 quarters, no
 // cross-year navigation).
 function quarterTabsForYear(year) {
-  return [1, 2, 3, 4].map((q) => `${year}-Q${q}`);
+  const tabs = [1, 2, 3, 4].map((q) => `${year}-Q${q}`);
+  // One step either side, so last year's Q4 can still be reviewed and entered
+  // after January 1.
+  const previous = `${Number(year) - 1}-Q4`;
+  const next = `${Number(year) + 1}-Q1`;
+  if (previous >= "2026-Q4") tabs.unshift(previous);
+  if (next <= currentQuarterLabel()) tabs.push(next);
+  return tabs;
 }
 
 // "2026-09-30" -> "September 30, 2026" — full month name, matching the
@@ -197,7 +214,9 @@ function renderUnlockedView() {
   const extraRoles = tpRolesData.roles
     .map((r) => r.roleDisplayName)
     .filter((name) => !ROLE_TAB_ORDER.includes(name));
-  const orderedRoles = [...ROLE_TAB_ORDER, ...extraRoles];
+  // Only roles the server sent: a hidden role gets no tab at all.
+  const returned = new Set(tpRolesData.roles.map((r) => r.roleDisplayName));
+  const orderedRoles = [...ROLE_TAB_ORDER.filter((name) => returned.has(name)), ...extraRoles];
 
   if (!tpActiveRole || !orderedRoles.includes(tpActiveRole)) {
     tpActiveRole = orderedRoles[0] || null;
@@ -208,7 +227,8 @@ function renderUnlockedView() {
       ${quarterTabsForYear(periodYear)
         .map((label) => {
           const [, q] = label.split("-");
-          return `<button data-quarter="${label}" class="${label === period ? "active" : ""}">${q}</button>`;
+          const text = label.startsWith(periodYear) ? q : formatQuarterLabelShort(label);
+          return `<button data-quarter="${label}" class="${label === period ? "active" : ""}">${text}</button>`;
         })
         .join("")}
     </div>
@@ -321,12 +341,17 @@ function renderRoleDetail(roleDisplayName) {
   const detailEl = document.getElementById("role-detail");
   const role = tpRolesData.roles.find((r) => r.roleDisplayName === roleDisplayName);
 
-  // The API now always includes every known role (Marketing Specialist
-  // included) with an empty kpis array rather than omitting it, so `!role`
-  // shouldn't happen in practice — kept as a defensive fallback rather than
-  // assumed, so a future API change that omits a role degrades to the same
-  // empty state instead of a blank/broken tab.
-  if (!role || role.kpis.length === 0) {
+  if (!role) {
+    detailEl.innerHTML = `
+      <div class="empty-state">
+        <strong>No role is shared with you yet.</strong>
+        Ask your administrator to check your role's Team Performance box in LimeHQ.
+      </div>
+    `;
+    return;
+  }
+
+  if (role.kpis.length === 0) {
     // CORRECTED 2026-07-27, per Jason directly: this shared empty state
     // covers any zero-KPI role, including Marketing Specialist, which
     // isn't hired yet -- the old "Hired" wording overstated reality for
@@ -341,21 +366,39 @@ function renderRoleDetail(roleDisplayName) {
   }
 
   const ringCanvasId = `overall-score-ring-${roleDisplayName.replace(/\W+/g, "")}`;
-  // Same per-KPI dollar share scoring.ts computes internally — every KPI's
-  // own perKpiMax field carries the identical value, so any one of them
-  // works as the role-level figure the bonus summary/legend need.
+  // From 2027 each KPI carries its own dollar amount; earlier quarters split
+  // the role total evenly, so any KPI's perKpiMax is the role-level figure.
+  const ownAmounts = new Set(role.kpis.map((k) => k.perKpiMax)).size > 1 || role.kpis.some((k) => k.definition);
   const perKpiMax = role.kpis[0]?.perKpiMax ?? 0;
+  const period = tpRolesData.period;
+  const currentQuarter = currentQuarterLabel();
+  const editable = tpRolesData.canOverride && period >= FIRST_EDITABLE_PERIOD && period <= currentQuarter;
+
+  const summaryLine = ownAmounts
+    ? `Scored on ${role.scoredKpiCount} of ${role.kpis.filter((k) => k.perKpiMax > 0).length} paid KPIs with data`
+    : `Score: ${role.totalScorePoints}/${role.maxScorePoints} (${Math.round(role.percentOfMax)}%) · ${role.originalKpiCount} KPIs × ${formatCurrency(perKpiMax)} max each`;
+
+  const legendHtml = ownAmounts
+    ? ""
+    : `
+    <div class="legend-row">
+      <span class="legend-row-item"><span class="legend-dot band-best"></span>Best (3) = met target → ${formatCurrency(perKpiMax)}</span>
+      <span class="legend-row-item"><span class="legend-dot band-better"></span>Better (2) = within 10% → ${formatCurrency((perKpiMax * 2) / 3)}</span>
+      <span class="legend-row-item"><span class="legend-dot band-good"></span>Good (1) = within 20% → ${formatCurrency(perKpiMax / 3)}</span>
+      <span class="legend-row-item"><span class="legend-dot band-red"></span>Red (0) = missed &gt;20% → $0</span>
+    </div>`;
 
   detailEl.innerHTML = `
     <div class="role-detail-top">
       ${ringGaugeHtml({ canvasId: ringCanvasId, percent: role.percentOfMax, size: 84, color: ringColorForTeamPerformance(role.percentOfMax) })}
       <div class="role-detail-top-text">
-        <p class="role-name-heading">${roleDisplayName}</p>
+        <p class="role-name-heading">${escapeHtml(roleDisplayName)}</p>
         <p class="role-summary-line" style="margin-bottom:0;">${role.kpis.length} accountability KPIs · $${formatNumber(role.maxBonusUsd)} max quarterly bonus</p>
       </div>
     </div>
 
     ${renderQuarterlyTrend(role)}
+    ${renderTrackerUpload(role)}
 
     <table class="kpi-table">
       <thead>
@@ -368,51 +411,341 @@ function renderRoleDetail(roleDisplayName) {
         </tr>
       </thead>
       <tbody>
-        ${role.kpis
-          .map(
-            (k) => `
-          <tr>
-            <td>
-              <span class="kpi-name-link" data-kpi-name="${k.kpiName}">${k.kpiName} ›</span><br>
-              ${k.sourceSystem.map((s) => `<span class="kpi-badge">${SOURCE_BADGE[s] ?? s}</span>`).join("")}${
-                KPI_NOTE[k.kpiName] ? `<span class="kpi-note">${KPI_NOTE[k.kpiName]}</span>` : ""
-              }<br>
-              <span class="kpi-band-dot band-${k.hasData ? k.band : "none"}">●</span><span class="kpi-band-dot band-${k.hasData ? k.band : "none"}">●</span>
-            </td>
-            <td>${formatKpiTarget(k)}</td>
-            <td class="${k.hasData ? `actual-${k.band}` : ""}">${formatKpiActual(k)}</td>
-            <td>${bandPill(k.band, k.hasData, k.scorePoints)}</td>
-            <td class="${k.hasData ? `actual-${k.band}` : ""}">${k.hasData ? formatCurrency(k.payoutUsd) : "—"}</td>
-          </tr>
-        `
-          )
-          .join("")}
+        ${role.kpis.map((k, i) => renderKpiRow(k, i, editable)).join("")}
       </tbody>
     </table>
 
     <div class="bonus-summary">
       <p class="section-title" style="margin-bottom:6px;">Quarterly Bonus Estimate</p>
-      <p class="role-summary-line">Score: ${role.totalScorePoints}/${role.maxScorePoints} (${Math.round(role.percentOfMax)}%) · ${role.originalKpiCount} KPIs × ${formatCurrency(perKpiMax)} max each</p>
+      <p class="role-summary-line">${summaryLine}</p>
       <div class="big-row">
         <span class="big">${formatCurrency(role.totalPayoutUsd)}</span>
         <span style="font-size:14px;color:var(--text-muted);font-weight:600;">of ${formatCurrency(role.maxBonusUsd)} max</span>
       </div>
     </div>
-
-    <div class="legend-row">
-      <span class="legend-row-item"><span class="legend-dot band-best"></span>Best (3) = met target → ${formatCurrency(perKpiMax)}</span>
-      <span class="legend-row-item"><span class="legend-dot band-better"></span>Better (2) = within 10% → ${formatCurrency((perKpiMax * 2) / 3)}</span>
-      <span class="legend-row-item"><span class="legend-dot band-good"></span>Good (1) = within 20% → ${formatCurrency(perKpiMax / 3)}</span>
-      <span class="legend-row-item"><span class="legend-dot band-red"></span>Red (0) = missed &gt;20% → $0</span>
-    </div>
+    ${legendHtml}
   `;
 
   wireKpiNameClicks();
+  wireEntryButtons(role);
+  wireTrackerUpload();
+}
+
+// Kept between redraws so the result of an upload stays on screen.
+let trackerMessage = "";
+
+function renderTrackerUpload(role) {
+  if (role.role !== "business_development_manager" || !tpRolesData.canUpload) return "";
+  const uploadedAt = role.kpis.find((k) => k.sheet)?.sheet.uploadedAt;
+  const status = uploadedAt
+    ? `Spreadsheet figures as of ${formatShortMonthDayYear(uploadedAt)}.`
+    : "No spreadsheet figures for this quarter yet.";
+  return `
+    <div class="tracker-upload">
+      <button type="button" class="entry-save" id="tracker-button">Upload tracker</button>
+      <input type="file" id="tracker-file" accept=".xlsx" hidden>
+      <span class="kpi-typed">${status}</span>
+      <div class="tracker-result" role="status">${trackerMessage}</div>
+    </div>`;
+}
+
+function wireTrackerUpload() {
+  const button = document.getElementById("tracker-button");
+  const input = document.getElementById("tracker-file");
+  if (!button || !input) return;
+  button.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    if (!file) return;
+    button.disabled = true;
+    button.textContent = "Uploading…";
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error("That file is too big to be the tracker.");
+      const res = await fetch("/api/team-performance/tracker", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "The upload failed.");
+      const summary = `Read ${body.properties} properties, ${body.upgrades} plan upgrades and ${body.reviews} reviews.`;
+      trackerMessage = [summary, ...body.warnings].map((line) => `<div>${escapeHtml(line)}</div>`).join("");
+    } catch (err) {
+      trackerMessage = `<div class="entry-error">${escapeHtml(err.message)}</div>`;
+    }
+    await loadAndRender();
+  });
+}
+
+function doorsTakenOff(roleDisplayName) {
+  const role = tpRolesData.roles.find((r) => r.roleDisplayName === roleDisplayName);
+  return role?.kpis.find((k) => k.kpiName === "Comebacks")?.override?.doorsRemoved ?? 0;
+}
+
+function renderKpiRow(k, index, editable) {
+  const badges = k.sourceSystem.map((source) => `<span class="kpi-badge">${SOURCE_BADGE[source] ?? escapeHtml(source)}</span>`).join("");
+  const note = KPI_NOTE[k.kpiName] && !k.definition ? `<span class="kpi-note">${KPI_NOTE[k.kpiName]}</span>` : "";
+  const name = KPIS_WITHOUT_DRILLDOWN.has(k.kpiName)
+    ? `<span class="kpi-name">${escapeHtml(k.kpiName)}</span>`
+    : `<span class="kpi-name-link" data-kpi-name="${escapeHtml(k.kpiName)}">${escapeHtml(k.kpiName)} ›</span>`;
+  const definition = k.definition ? `<div class="kpi-definition">${escapeHtml(k.definition)}</div>` : "";
+  const steps = k.paySteps
+    ? `<div class="kpi-steps">${k.paySteps
+        .map((step) => `${k.targetOperator === ">=" ? `${step.at}+` : step.at} = ${formatCurrency(step.usd)}`)
+        .join(" · ")}</div>`
+    : "";
+  const band = k.hasData ? k.band : "none";
+  const actualClass = k.hasData ? `actual-${k.band}` : "";
+  const payout = k.definition && k.perKpiMax === 0 ? "No bonus" : k.hasData ? formatCurrency(k.payoutUsd) : "—";
+
+  return `
+    <tr>
+      <td>
+        ${name}<br>
+        ${badges}${note}
+        ${definition}${steps}
+        <span class="kpi-band-dot band-${band}">●</span><span class="kpi-band-dot band-${band}">●</span>
+      </td>
+      <td data-label="Target">${formatKpiTarget(k)}</td>
+      <td data-label="Actual" class="${actualClass}">${formatKpiActual(k)}${renderTypedFigures(k, index, editable)}</td>
+      <td data-label="Score">${scorePill(k)}</td>
+      <td data-label="Payout" class="${actualClass}">${payout}</td>
+    </tr>
+  `;
+}
+
+// Points only mean something where pay follows the percent-of-target bands:
+// dollar steps are paid in full, in part or not at all, and a KPI with no
+// bonus is simply on or off target.
+function scorePill(k) {
+  const unpaid = k.definition && k.perKpiMax === 0;
+  if (!k.hasData || (!k.paySteps && !unpaid)) return bandPill(k.band, k.hasData, k.scorePoints);
+  const label = unpaid
+    ? k.band === "best" ? "On target" : "Off target"
+    : k.payoutUsd <= 0 ? "Missed" : k.payoutUsd >= k.perKpiMax ? "Full" : "Partial";
+  return `<span class="band-pill band-${k.band}">${label}</span>`;
+}
+
+// Whatever a person typed under the number, always labeled as typed.
+function renderTypedFigures(k, index, editable) {
+  const doorsOff =
+    k.kpiName === "New Doors Signed" ? doorsTakenOff(tpActiveRole) : k.override?.doorsRemoved ?? 0;
+  const doorsNote =
+    doorsOff > 0 && (k.kpiName !== "New Doors Signed" || !k.override)
+      ? `<div class="kpi-typed">${doorsOff} doors taken off${k.kpiName === "Comebacks" ? " New Doors" : " for comebacks"}</div>`
+      : "";
+  const notCalculated =
+    KPIS_NOT_CALCULATED.has(k.kpiName) && !k.override && !k.sheet
+      ? `<div class="kpi-typed">${
+          k.kpiName === "Comebacks"
+            ? "Comes from your tracker, or enter it by hand"
+            : "Not calculated yet; enter it by hand"
+        }</div>`
+      : "";
+  // Where the number came from, with what the company's systems show beside it.
+  const sheetNote =
+    k.sheet && !k.override && k.entryMode !== "monthly"
+      ? `<div class="kpi-typed">From your tracker${
+          k.pulledValue === null ? "" : `; systems show ${formatKpiValue(k.pulledValue, k.unit, { decimals: true })}`
+        }</div>`
+      : "";
+
+  if (k.entryMode === "monthly") {
+    const months = k.monthlyEntries
+      .map(
+        (e) => `<div class="kpi-typed">${formatMonthName(e.month)}: ${e.value}${
+          editable ? ` <button class="kpi-link-button" data-remove-entry="${e.id}">remove</button>` : ""
+        }</div>`
+      )
+      .join("");
+    const fromSheet = (k.sheet?.months ?? [])
+      .filter((m) => !k.monthlyEntries.some((e) => e.month === m.month))
+      .map((m) => `<div class="kpi-typed">${formatMonthName(m.month)}: ${m.value} (tracker)</div>`)
+      .join("");
+    const add = editable ? `<button class="kpi-link-button" data-add-entry="${index}">Enter a month</button>` : "";
+    return fromSheet + months + add;
+  }
+  if (k.override) {
+    const pulled =
+      k.pulledValue === null ? "" : `<div class="kpi-typed">Pulled: ${formatKpiValue(k.pulledValue, k.unit, { decimals: true })}</div>`;
+    return `
+      <div class="kpi-typed"><span class="kpi-overridden">${k.pulledValue === null ? "entered" : "overridden"}</span> ${escapeHtml(k.override.reason)}</div>
+      ${pulled}${doorsNote}
+      ${
+        editable
+          ? `<button class="kpi-link-button" data-add-entry="${index}">change</button>
+             <button class="kpi-link-button" data-remove-entry="${k.override.id}">${k.pulledValue === null ? "remove" : "remove override"}</button>`
+          : ""
+      }`;
+  }
+  const override = editable ? `<div><button class="kpi-link-button" data-add-entry="${index}">Override</button></div>` : "";
+  return sheetNote + doorsNote + notCalculated + override;
+}
+
+function currentQuarterLabel() {
+  const now = new Date();
+  return `${now.getUTCFullYear()}-Q${Math.floor(now.getUTCMonth() / 3) + 1}`;
+}
+
+// "2027-02" -> "February"
+function formatMonthName(month) {
+  return new Date(`${month}-15T00:00:00`).toLocaleDateString("en-US", { month: "long" });
+}
+
+// Months of the shown quarter that have started.
+function monthsInShownQuarter() {
+  const year = Number(tpRolesData.period.slice(0, 4));
+  const first = (Number(tpRolesData.period.slice(-1)) - 1) * 3 + 1;
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  return [0, 1, 2].map((i) => `${year}-${String(first + i).padStart(2, "0")}`).filter((m) => m <= thisMonth);
+}
+
+function wireEntryButtons(role) {
+  document.querySelectorAll("[data-add-entry]").forEach((button) => {
+    button.addEventListener("click", () => openEntryModal(role, role.kpis[Number(button.dataset.addEntry)]));
+  });
+  document.querySelectorAll("[data-remove-entry]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      // These figures affect pay, so one stray click shouldn't remove one.
+      if (!button.dataset.confirming) {
+        button.dataset.confirming = "yes";
+        button.textContent = "click again to remove";
+        return;
+      }
+      button.disabled = true;
+      try {
+        await apiDelete(`/api/team-performance/entries/${button.dataset.removeEntry}`);
+        await loadAndRender();
+      } catch (err) {
+        button.disabled = false;
+        button.insertAdjacentHTML("afterend", ` <span class="kpi-typed">${escapeHtml(err.message)}</span>`);
+      }
+    });
+  });
+}
+
+// A new entry replaces the earlier one, so ask for the quarter total, not an
+// amount to add.
+function entryValueLabel(kpi) {
+  if (kpi.entryMode === "monthly") return "Count for that month";
+  if (kpi.kpiName === "Comebacks") return "Total comebacks this quarter (replaces any earlier entry)";
+  if (kpi.kpiName === "New Doors Signed") return "Final doors for the quarter, after any comebacks";
+  return "Number for the quarter";
+}
+
+function openEntryModal(role, kpi) {
+  closeDrillDownModal();
+  const monthly = kpi.entryMode === "monthly";
+  const comebacks = kpi.kpiName === "Comebacks";
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.id = "drill-down-overlay";
+  overlay.innerHTML = `
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div class="modal-heading">
+          <span class="modal-title">${monthly ? "Enter" : "Override"} ${escapeHtml(kpi.kpiName)}</span>
+          <span class="modal-subtitle">${escapeHtml(role.roleDisplayName)} · ${formatQuarterLabel(tpRolesData.period)}</span>
+        </div>
+        <button class="modal-close" aria-label="Close">&times;</button>
+      </div>
+      <form class="modal-body entry-form">
+        ${
+          monthly
+            ? `<label>Month<select name="month">${monthsInShownQuarter()
+                .map((m) => `<option value="${m}">${formatMonthName(m)}</option>`)
+                .join("")}</select></label>`
+            : ""
+        }
+        <label>${entryValueLabel(kpi)}<input name="value" type="number" min="0" step="any" required></label>
+        ${comebacks ? `<label>Total doors to take off New Doors<input name="doorsRemoved" type="number" min="0" step="1" value="0" required></label>` : ""}
+        <label>${monthly ? "Note (optional)" : "Reason"}<input name="reason" type="text" maxlength="500" ${monthly ? "" : "required"}></label>
+        <p class="kpi-typed entry-replaces"></p>
+        <p class="entry-error" role="alert"></p>
+        <button type="submit" class="entry-save">Save</button>
+      </form>
+    </div>
+  `;
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeDrillDownModal();
+  });
+  overlay.querySelector(".modal-close").addEventListener("click", closeDrillDownModal);
+  const form = overlay.querySelector("form");
+  const showExisting = () => {
+    const existing = monthly ? kpi.monthlyEntries.find((entry) => entry.month === form.elements.month.value) : kpi.override;
+    form.elements.value.value = existing ? existing.value : "";
+    form.elements.reason.value = existing ? existing.reason : "";
+    if (comebacks) form.elements.doorsRemoved.value = existing ? existing.doorsRemoved : 0;
+    form.querySelector(".entry-replaces").textContent = existing ? `Saving replaces the ${existing.value} already entered.` : "";
+  };
+  if (monthly) {
+    const months = monthsInShownQuarter();
+    const open = months.filter((m) => !kpi.monthlyEntries.some((entry) => entry.month === m));
+    form.elements.month.value = (open.length ? open : months)[(open.length ? open : months).length - 1];
+    form.elements.month.addEventListener("change", showExisting);
+  }
+  showExisting();
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = new FormData(e.target);
+    const save = e.target.querySelector(".entry-save");
+    save.disabled = true;
+    try {
+      await apiPost("/api/team-performance/entries", {
+        role: role.role,
+        kpiName: kpi.kpiName,
+        period: tpRolesData.period,
+        month: monthly ? data.get("month") : null,
+        value: Number(data.get("value")),
+        doorsRemoved: comebacks ? Number(data.get("doorsRemoved")) : 0,
+        reason: data.get("reason") || "",
+      });
+      closeDrillDownModal();
+      await loadAndRender();
+    } catch (err) {
+      save.disabled = false;
+      e.target.querySelector(".entry-error").textContent = err.message;
+    }
+  });
+  document.body.appendChild(overlay);
 }
 
 // Column definitions per KPI — different KPIs show different underlying
 // record shapes (units, leases, vendors, bank accounts, transactions).
+const SHEET_EXPLAIN_COLUMNS = {
+  "New Doors Signed": [
+    { label: "Owner", key: "owner" },
+    { label: "Property", key: "address" },
+    { label: "Signed", render: (r) => formatMMDDYYYY(r.signedDate) },
+    { label: "Units", key: "units" },
+    { label: "Doors credited", key: "doors" },
+  ],
+  "Comebacks": [
+    { label: "Owner", key: "owner" },
+    { label: "Property", key: "address" },
+    { label: "Cancelled", render: (r) => formatMMDDYYYY(r.cancelledDate) },
+    { label: "Reason", key: "reason" },
+    { label: "Doors", key: "doors" },
+  ],
+  "Plan-to-Plus Conversions": [
+    { label: "Owner", key: "owner" },
+    { label: "Switched to Plus", render: (r) => formatMMDDYYYY(r.switchedDate) },
+  ],
+};
+
 const KPI_EXPLAIN_COLUMNS = {
+  "New Doors Signed": [
+    { label: "Owner lead", key: "leadName" },
+    { label: "Signed", render: (r) => formatMMDDYYYY(r.signedDate) },
+    { label: "Units", key: "units" },
+    { label: "Doors credited", key: "doors" },
+  ],
+  "Plan-to-Plus Conversions": [
+    { label: "Owner", key: "owner" },
+    { label: "Property", key: "properties" },
+    { label: "First Plus fee", render: (r) => formatMMDDYYYY(r.firstPlusDate) },
+  ],
   // CORRECTED 2026-07-19, per Jason directly, against a real vendor
   // screenshot: Property/Unit/Occupied (yes/no), not a bare unit ID with
   // an Occupied/Vacant label.
@@ -901,9 +1234,11 @@ function wireKpiNameClicks() {
       openLoadingModal(kpiName);
       try {
         const result = await apiGet(
-          `/api/team-performance/kpi-explain/${encodeURIComponent(kpiName)}?quarter=${tpActiveQuarter}`
+          `/api/team-performance/kpi-explain/${encodeURIComponent(kpiName)}?quarter=${tpActiveQuarter}&role=${encodeURIComponent(
+            tpRolesData.roles.find((r) => r.roleDisplayName === tpActiveRole)?.role ?? ""
+          )}`
         );
-        const columns = KPI_EXPLAIN_COLUMNS[kpiName] ?? [];
+        const columns = (result.source === "spreadsheet" ? SHEET_EXPLAIN_COLUMNS : KPI_EXPLAIN_COLUMNS)[kpiName] ?? [];
         openDrillDownModal({
           title: resolveKpiTitle(kpiName, result),
           subtitle: buildKpiSubtitle(kpiName, result),

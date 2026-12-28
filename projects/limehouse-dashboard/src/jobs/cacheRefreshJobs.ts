@@ -26,7 +26,7 @@ import {
 import { securityDepositWithheldRows, renewalRateRows } from "../kpi/leaseRows.js";
 import { findExtendedGraceOccurrences } from "../kpi/extendedNoticeTracking.js";
 import { syncCallActivityForPeriod } from "../rentengine/callActivitySync.js";
-import { resolvePeriod, periodToSnapshotLabel } from "../kpi/period.js";
+import { resolvePeriod, periodToSnapshotLabel, quartersToRefresh } from "../kpi/period.js";
 import { logError, logInfo } from "../lib/logger.js";
 import { summarizeOccupancy, summarizeDelinquencyRate, summarizeRenewalRate, mostRecentRentEffectiveDate } from "../kpi/occupancy.js";
 import { getOrFetchLeasingPerformanceForAllUnits } from "../rentengine/leasingPerformanceCache.js";
@@ -60,6 +60,7 @@ import {
 } from "../leadsimple/client.js";
 import { getExcludedPropertyIds } from "../kpi/terminatedProperties.js";
 import { getKpiDefinitionIdsByName, upsertKpiSnapshot } from "../db/kpiRepository.js";
+import { syncBusinessDevelopmentKpis, BDM_ROLE } from "./businessDevelopmentSync.js";
 import { fetchGoogleReviewSummary } from "../google/placesClient.js";
 import { upsertTodaySnapshot } from "../db/googleReviewSnapshots.js";
 
@@ -346,7 +347,7 @@ async function writeSnapshotForEveryDisplayGroup(
   higherIsBetter: boolean,
   sourceSystem: string
 ): Promise<void> {
-  const definitionIds = await getKpiDefinitionIdsByName(role, kpiName);
+  const definitionIds = await getKpiDefinitionIdsByName(role, kpiName, period);
   for (const kpiDefinitionId of definitionIds) {
     await upsertKpiSnapshot({
       kpiDefinitionId,
@@ -378,6 +379,23 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
     const asOfDate = now.toISOString().slice(0, 10);
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0, 10);
     const monthEnd = now.toISOString().slice(0, 10);
+
+    // Business Development Manager, from 2027-Q1. First, with its own try, so
+    // another role's failed pull can't stop it, nor it theirs.
+    if (isLeadSimpleConnected()) {
+      for (const quarter of quartersToRefresh(now)) {
+        try {
+          if ((await getKpiDefinitionIdsByName(BDM_ROLE, "New Doors Signed", quarter.period)).length > 0) {
+            await syncBusinessDevelopmentKpis(writeSnapshotForEveryDisplayGroup, quarter.period, quarter.from, quarter.to, quarter.asOf);
+          }
+        } catch (err) {
+          logError("Business Development KPI sync failed", {
+            period: quarter.period,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
 
     // Portfolio Manager
     const [allUnits, activeLeases, excludedPropertyIds] = await Promise.all([

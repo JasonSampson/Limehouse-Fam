@@ -61,6 +61,17 @@ async function apiPost(path, payload) {
   return body;
 }
 
+async function apiDelete(path) {
+  const res = await fetch(path, { method: "DELETE", credentials: "same-origin" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
 function formatCurrency(n) {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   const abs = Math.abs(n);

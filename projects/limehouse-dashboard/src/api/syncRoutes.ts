@@ -28,6 +28,7 @@ import { securityDepositWithheldRows } from "../kpi/leaseRows.js";
 import { syncCallActivityForPeriod } from "../rentengine/callActivitySync.js";
 import { logError, logInfo } from "../lib/logger.js";
 import { requireLogin, requirePermission } from "../auth/session.js";
+import { ALL_ROLES_PERMISSION } from "../auth/teamPerformanceAccess.js";
 import { syncFinancialHistory } from "../buildium/financialHistorySync.js";
 import { fetchLeaseRenewalProcesses } from "../leadsimple/client.js";
 import { findTerminatingCandidates, matchCandidatesToActiveProperties, isStillExcluded } from "../kpi/terminatedProperties.js";
@@ -471,7 +472,7 @@ syncRoutes.post("/api/sync/financial-history", requireLogin, requirePermission("
 // route directly with their own valid session and read every other
 // staff member's current performance numbers, defeating the entire
 // Admin-only gate documented on the page routes themselves.
-syncRoutes.post("/api/sync/team-performance-kpis", requireLogin, requirePermission("dashboard.team_performance.view"), asyncHandler(async (_req, res) => {
+syncRoutes.post("/api/sync/team-performance-kpis", requireLogin, requirePermission("dashboard.team_performance.view"), requirePermission(ALL_ROLES_PERMISSION), asyncHandler(async (_req, res) => {
   try {
     const summary = await runTeamPerformanceKpisSync();
     res.json({ ok: true, syncedAt: new Date().toISOString(), ...summary });

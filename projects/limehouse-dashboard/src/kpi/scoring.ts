@@ -93,6 +93,19 @@ export interface KpiInput {
   // from both RentEngine and LeadSimple). Pass-through only, same as
   // before — scoreRole() doesn't use this for any math.
   sourceSystem: string[];
+  // Per-KPI pay, used from 2027-Q1. bonusUsd null/absent means the older
+  // rule: the role total split evenly across its KPIs. bonusUsd 0 is a KPI
+  // that is tracked but pays nothing.
+  bonusUsd?: number | null;
+  // Fixed dollar steps instead of the percent-of-target bands: each step
+  // pays when the value reaches `at` (at or above for higher-is-better, at or
+  // below otherwise). The highest qualifying step wins.
+  paySteps?: PayStep[] | null;
+}
+
+export interface PayStep {
+  at: number;
+  usd: number;
 }
 
 export interface KpiScoreResult {
@@ -169,6 +182,9 @@ export function scoreBand(actual: number, target: number, higherIsBetter: boolea
 // configured for the role, including ones with hasData=false — the length
 // of this array IS the "original KPI count" the dollar side divides by.
 export function scoreRole(role: string, maxBonusUsd: number, kpiInputs: KpiInput[]): RoleScoreResult {
+  if (kpiInputs.some((k) => k.bonusUsd !== null && k.bonusUsd !== undefined)) {
+    return scoreRoleWithOwnAmounts(role, kpiInputs);
+  }
   const originalKpiCount = kpiInputs.length;
   const perKpiMax = originalKpiCount > 0 ? maxBonusUsd / originalKpiCount : 0;
 
@@ -229,3 +245,66 @@ export function scoreRole(role: string, maxBonusUsd: number, kpiInputs: KpiInput
   };
 }
 
+
+export function stepPayout(value: number, steps: PayStep[], higherIsBetter: boolean): number {
+  return steps.reduce((best, step) => {
+    const reached = isAtOrPast(value, step.at, higherIsBetter ? "gte" : "lte");
+    return reached ? Math.max(best, step.usd) : best;
+  }, 0);
+}
+
+// Roles where every KPI carries its own dollar amount. The percent is dollars
+// earned over dollars available on the paid KPIs that have data; unpaid KPIs
+// still get a band for their color but never move the percent.
+function scoreRoleWithOwnAmounts(role: string, kpiInputs: KpiInput[]): RoleScoreResult {
+  let earned = 0;
+  const kpis: KpiScoreResult[] = kpiInputs.map((k) => {
+    const bonus = k.bonusUsd ?? 0;
+    const base = {
+      kpiName: k.kpiName,
+      perKpiMax: roundCurrency(bonus),
+      targetValue: k.targetValue,
+      targetOperator: k.targetOperator,
+      unit: k.unit,
+      sourceSystem: k.sourceSystem,
+    };
+    if (!k.hasData || k.actualValue === null) {
+      return { ...base, hasData: false, band: null, scorePoints: null, payoutUsd: 0, actualValue: null };
+    }
+
+    let band: ScoreBand;
+    let payoutUsd: number;
+    if (k.paySteps && k.paySteps.length > 0) {
+      payoutUsd = stepPayout(k.actualValue, k.paySteps, k.higherIsBetter);
+      band = payoutUsd <= 0 ? "red" : payoutUsd >= bonus ? "best" : "better";
+    } else {
+      band = scoreBand(k.actualValue, k.targetValue, k.higherIsBetter);
+      payoutUsd = bonus * (BAND_POINTS[band] / 3);
+    }
+    earned += payoutUsd;
+    return {
+      ...base,
+      hasData: true,
+      band,
+      scorePoints: BAND_POINTS[band],
+      payoutUsd: roundCurrency(payoutUsd),
+      actualValue: k.actualValue,
+    };
+  });
+
+  const paid = kpis.filter((k) => k.hasData && (k.perKpiMax ?? 0) > 0);
+  const available = kpiInputs.reduce((sum, k, i) => sum + (kpis[i].hasData ? k.bonusUsd ?? 0 : 0), 0);
+  const totalPayoutUsd = roundCurrency(earned);
+
+  return {
+    role,
+    maxBonusUsd: roundCurrency(kpiInputs.reduce((sum, k) => sum + (k.bonusUsd ?? 0), 0)),
+    originalKpiCount: kpiInputs.length,
+    scoredKpiCount: paid.length,
+    totalPayoutUsd,
+    percentOfMax: available > 0 ? roundPercent((earned / available) * 100) : 0,
+    totalScorePoints: paid.reduce((sum, k) => sum + (k.scorePoints ?? 0), 0),
+    maxScorePoints: 3 * paid.length,
+    kpis,
+  };
+}

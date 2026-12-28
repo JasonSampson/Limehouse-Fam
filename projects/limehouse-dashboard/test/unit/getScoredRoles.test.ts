@@ -52,6 +52,8 @@ function definitionRow(overrides: Partial<Record<string, unknown>>) {
 
 beforeEach(() => {
   mockQuery.mockReset();
+  // Anything past the two mocked reads (the typed-entries read) finds nothing.
+  mockQuery.mockResolvedValue({ rows: [] });
 });
 
 describe("getScoredRoles hard-filters output to the display group's allowlist", () => {
@@ -97,7 +99,7 @@ describe("getScoredRoles hard-filters output to the display group's allowlist", 
     expect(roles).toHaveLength(3);
   });
 
-  it("does NOT filter team_performance results the same way — all 6 roles remain, including ones with zero DB rows", async () => {
+  it("does NOT filter team_performance results the same way — all 7 roles remain, including ones with zero DB rows", async () => {
     mockQuery
       .mockResolvedValueOnce({
         rows: [definitionRow({ id: 1, role: "portfolio_manager", display_group: "team_performance" })],
@@ -105,7 +107,7 @@ describe("getScoredRoles hard-filters output to the display group's allowlist", 
       .mockResolvedValueOnce({ rows: [] });
 
     const roles = await getScoredRoles("2026-Q3", "team_performance");
-    expect(roles).toHaveLength(6); // team_performance genuinely has all 6, incl. Marketing Specialist's empty state
+    expect(roles).toHaveLength(7); // team_performance genuinely has all 7, incl. Marketing Specialist's empty state
     expect(roles.map((r) => r.role)).toEqual(
       expect.arrayContaining([
         "portfolio_manager",
@@ -114,6 +116,7 @@ describe("getScoredRoles hard-filters output to the display group's allowlist", 
         "leasing_specialist",
         "marketing_specialist",
         "administrative_assistant",
+        "business_development_manager",
       ])
     );
   });

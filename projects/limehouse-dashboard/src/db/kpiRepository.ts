@@ -1,5 +1,9 @@
 import { getPool } from "./pool.js";
-import { scoreRole, scoreBand, BAND_POINTS, type KpiInput, type RoleScoreResult } from "../kpi/scoring.js";
+import { getLiveEntries, type KpiEntry } from "./kpiEntries.js";
+import { getLatestTrackerUpload } from "./trackerUploads.js";
+import { trackerQuarter, trackerReviewsByMonth, type TrackerData } from "../kpi/tracker.js";
+import { quarterLabelToDateRange } from "../kpi/period.js";
+import { scoreRole, scoreBand, BAND_POINTS, type KpiInput, type KpiScoreResult, type PayStep, type RoleScoreResult } from "../kpi/scoring.js";
 
 // Data-access layer bridging dashboard_kpi_definitions (0002) and
 // dashboard_kpi_snapshots (0003) to src/kpi/scoring.ts's pure scoring
@@ -56,6 +60,7 @@ const ROLE_DISPLAY_NAMES: Record<string, string> = {
   leasing_specialist: "Leasing Specialist",
   marketing_specialist: "Marketing Specialist",
   administrative_assistant: "Administrative Assistant",
+  business_development_manager: "Business Development Manager",
 };
 
 const CEO_VIEW_ROLE_DISPLAY_NAME_OVERRIDES: Record<string, string> = {
@@ -123,17 +128,25 @@ export interface KpiDefinitionRow {
   sourceSystem: string[];
   maxBonusUsd: number;
   sortOrder: number;
+  definition: string | null;
+  bonusUsd: number | null;
+  paySteps: PayStep[] | null;
+  entryMode: "pulled" | "monthly";
 }
 
-export async function getKpiDefinitions(displayGroup: "ceo_view" | "team_performance"): Promise<KpiDefinitionRow[]> {
+// Only the definitions in force for that quarter ('YYYY-Qn' sorts correctly as
+// text), so changing a role's KPIs never rescores an earlier quarter.
+export async function getKpiDefinitions(displayGroup: "ceo_view" | "team_performance", period: string): Promise<KpiDefinitionRow[]> {
   const pool = getPool();
   const { rows } = await pool.query(
     `SELECT id, role, kpi_name, display_group, display_label, target_value, target_operator,
-            unit, higher_is_better, source_system, max_bonus_usd, sort_order
+            unit, higher_is_better, source_system, max_bonus_usd, sort_order,
+            definition, bonus_usd, pay_steps, entry_mode
      FROM dashboard_kpi_definitions
      WHERE display_group = $1 AND is_active = true
+       AND effective_from <= $2 AND (effective_to IS NULL OR effective_to >= $2)
      ORDER BY role, sort_order`,
-    [displayGroup]
+    [displayGroup, period]
   );
   return rows.map((r) => ({
     id: r.id,
@@ -148,6 +161,10 @@ export async function getKpiDefinitions(displayGroup: "ceo_view" | "team_perform
     sourceSystem: r.source_system,
     maxBonusUsd: Number(r.max_bonus_usd),
     sortOrder: r.sort_order,
+    definition: r.definition ?? null,
+    bonusUsd: r.bonus_usd === null || r.bonus_usd === undefined ? null : Number(r.bonus_usd),
+    paySteps: r.pay_steps ?? null,
+    entryMode: r.entry_mode ?? "pulled",
   }));
 }
 
@@ -184,7 +201,56 @@ export async function getKpiSnapshots(period: string, displayGroup: "ceo_view" |
   }));
 }
 
+// Everything the screen needs beyond the score itself.
+export interface ScoredKpi extends KpiScoreResult {
+  definition: string | null;
+  paySteps: PayStep[] | null;
+  entryMode: "pulled" | "monthly";
+  pulledValue: number | null;
+  override: KpiEntry | null;
+  monthlyEntries: KpiEntry[];
+  // Set when the number comes from the uploaded tracker spreadsheet.
+  sheet: SheetFigure | null;
+}
+
+export interface SheetFigure {
+  value: number;
+  months: Array<{ month: string; value: number }>; // Google reviews only
+  comebackDoors: number; // New Doors only
+  uploadedAt: string;
+}
+
+// What the latest upload says about one KPI for a quarter. Only the Business
+// Development Manager's sheet tabs speak for doors, comebacks and upgrades;
+// reviews are listed per role. Null means the sheet doesn't cover it.
+export function sheetFigure(
+  def: { role: string; kpiName: string; entryMode: "pulled" | "monthly" },
+  upload: { data: TrackerData; uploadedAt: string } | null,
+  period: string
+): SheetFigure | null {
+  if (!upload) return null;
+  const { from, to } = quarterLabelToDateRange(period);
+  const base = { months: [], comebackDoors: 0, uploadedAt: upload.uploadedAt };
+
+  if (def.entryMode === "monthly") {
+    if (def.kpiName !== "Google Reviews Generated") return null;
+    const months = [...trackerReviewsByMonth(upload.data, roleDisplayName(def.role), from, to)]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, value]) => ({ month, value }));
+    return months.length === 0 ? null : { ...base, months, value: months.reduce((sum, m) => sum + m.value, 0) };
+  }
+
+  if (def.role !== "business_development_manager") return null;
+  const quarter = trackerQuarter(upload.data, from, to);
+  if (!quarter) return null;
+  if (def.kpiName === "New Doors Signed") return { ...base, value: quarter.doors, comebackDoors: quarter.comebackDoors };
+  if (def.kpiName === "Comebacks") return { ...base, value: quarter.comebacks };
+  if (def.kpiName === "Plan-to-Plus Conversions") return { ...base, value: quarter.conversions };
+  return null;
+}
+
 export interface RoleScoreWithLabel extends RoleScoreResult {
+  kpis: ScoredKpi[];
   // The role's genuine human-readable name FOR THIS SPECIFIC SCREEN (e.g.
   // "Portfolio Assistant" under team_performance, "Assistant Property
   // Manager" under ceo_view for the same underlying role) — NOT from any
@@ -230,13 +296,16 @@ export async function getScoredRoles(
 ): Promise<RoleScoreWithLabel[]> {
   const allowedRoles = new Set(knownRolesForDisplayGroup(displayGroup));
 
-  const definitions = await getKpiDefinitions(displayGroup);
+  const definitions = await getKpiDefinitions(displayGroup, period);
   const snapshots = await getKpiSnapshots(period, displayGroup);
+  const entries = await getLiveEntries(period);
+  const upload = definitions.some((d) => d.role === "business_development_manager") ? await getLatestTrackerUpload() : null;
   const snapshotByDefId = new Map(snapshots.map((s) => [s.kpiDefinitionId, s]));
 
-  const byRole = new Map<string, { maxBonusUsd: number; kpis: KpiInput[] }>();
+  type Extra = Pick<ScoredKpi, "definition" | "paySteps" | "entryMode" | "pulledValue" | "override" | "monthlyEntries" | "sheet">;
+  const byRole = new Map<string, { maxBonusUsd: number; kpis: KpiInput[]; extras: Extra[] }>();
   for (const role of allowedRoles) {
-    byRole.set(role, { maxBonusUsd: 0, kpis: [] });
+    byRole.set(role, { maxBonusUsd: 0, kpis: [], extras: [] });
   }
 
   for (const def of definitions) {
@@ -254,10 +323,23 @@ export async function getScoredRoles(
     // value, so taking the max seen is safe and doesn't double-count.
     bucket.maxBonusUsd = Math.max(bucket.maxBonusUsd, def.maxBonusUsd);
     const snapshot = snapshotByDefId.get(def.id);
+    const sheet = sheetFigure(def, upload, period);
+    const resolved = resolveKpiValue(def, snapshot?.hasData ? snapshot.actualValue : null, entries, sheet);
+    bucket.extras.push({
+      definition: def.definition,
+      paySteps: def.paySteps,
+      entryMode: def.entryMode,
+      pulledValue: resolved.pulledValue,
+      override: resolved.override,
+      monthlyEntries: resolved.monthlyEntries,
+      sheet,
+    });
     bucket.kpis.push({
       kpiName: def.kpiName,
-      hasData: snapshot?.hasData ?? false,
-      actualValue: snapshot?.actualValue ?? null,
+      hasData: resolved.value !== null,
+      actualValue: resolved.value,
+      bonusUsd: def.bonusUsd,
+      paySteps: def.paySteps,
       targetValue: def.targetValue,
       higherIsBetter: def.higherIsBetter,
       targetOperator: def.targetOperator,
@@ -266,10 +348,49 @@ export async function getScoredRoles(
     });
   }
 
-  return [...byRole.entries()].map(([role, { maxBonusUsd, kpis }]) => ({
-    roleDisplayName: roleDisplayName(role, displayGroup),
-    ...scoreRole(role, maxBonusUsd, kpis),
-  }));
+  return [...byRole.entries()].map(([role, { maxBonusUsd, kpis, extras }]) => {
+    const scored = scoreRole(role, maxBonusUsd, kpis);
+    return {
+      roleDisplayName: roleDisplayName(role, displayGroup),
+      ...scored,
+      kpis: scored.kpis.map((kpi, i) => ({ ...kpi, ...extras[i] })),
+    };
+  });
+}
+
+// What a KPI is worth this quarter. Highest first: a figure typed on the
+// dashboard, then the uploaded tracker spreadsheet, then the pulled number.
+//   - A monthly KPI is the total of its months; a typed month replaces the
+//     spreadsheet's figure for that month.
+//   - A typed comeback entry's doors replace the spreadsheet's comeback doors
+//     when working out New Doors.
+export function resolveKpiValue(
+  def: { role: string; kpiName: string; entryMode: "pulled" | "monthly" },
+  snapshotValue: number | null,
+  entries: KpiEntry[],
+  sheet: SheetFigure | null = null
+): { value: number | null; pulledValue: number | null; override: KpiEntry | null; monthlyEntries: KpiEntry[] } {
+  const mine = entries.filter((e) => e.role === def.role && e.kpiName === def.kpiName);
+
+  if (def.entryMode === "monthly") {
+    const monthlyEntries = mine.filter((e) => e.month !== null);
+    const byMonth = new Map<string, number>(sheet?.months.map((m) => [m.month, m.value]));
+    for (const e of monthlyEntries) byMonth.set(e.month!, e.value);
+    const value = byMonth.size > 0 ? [...byMonth.values()].reduce((sum, v) => sum + v, 0) : null;
+    return { value, pulledValue: null, override: null, monthlyEntries };
+  }
+
+  let pulledValue = snapshotValue;
+  let sheetValue = sheet?.value ?? null;
+  if (def.kpiName === "New Doors Signed") {
+    const typed = entries.find((e) => e.role === def.role && e.kpiName === "Comebacks" && e.month === null);
+    if (typed) {
+      if (pulledValue !== null) pulledValue = Math.max(0, pulledValue - typed.doorsRemoved);
+      if (sheet) sheetValue = Math.max(0, sheet.value + sheet.comebackDoors - typed.doorsRemoved);
+    }
+  }
+  const override = mine.find((e) => e.month === null) ?? null;
+  return { value: override ? override.value : sheetValue ?? pulledValue, pulledValue, override, monthlyEntries: [] };
 }
 
 // Every KPI definition row (both display_group variants, e.g. Portfolio
@@ -277,11 +398,14 @@ export async function getScoredRoles(
 // used by the sync job below to find every definition_id a freshly-
 // computed real value needs to be written to, without the sync job having
 // to know about the ceo_view/team_performance split itself.
-export async function getKpiDefinitionIdsByName(role: string, kpiName: string): Promise<number[]> {
+// Only rows in force for that quarter, so a refresh never writes a new
+// definition's number into an old quarter or the reverse.
+export async function getKpiDefinitionIdsByName(role: string, kpiName: string, period: string): Promise<number[]> {
   const pool = getPool();
   const { rows } = await pool.query(
-    `SELECT id FROM dashboard_kpi_definitions WHERE role = $1 AND kpi_name = $2 AND is_active = true`,
-    [role, kpiName]
+    `SELECT id FROM dashboard_kpi_definitions WHERE role = $1 AND kpi_name = $2 AND is_active = true
+       AND effective_from <= $3 AND (effective_to IS NULL OR effective_to >= $3)`,
+    [role, kpiName, period]
   );
   return rows.map((r) => Number(r.id));
 }

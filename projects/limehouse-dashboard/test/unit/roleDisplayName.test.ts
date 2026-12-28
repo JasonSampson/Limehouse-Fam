@@ -76,9 +76,9 @@ describe("roleDisplayName (ceo_view overrides)", () => {
 });
 
 describe("allKnownRoles", () => {
-  it("lists exactly the 6 roles Limehouse has, including Marketing Specialist", () => {
+  it("lists exactly the 7 roles Limehouse has, including Marketing Specialist", () => {
     const roles = allKnownRoles();
-    expect(roles).toHaveLength(6);
+    expect(roles).toHaveLength(7);
     expect(roles).toEqual(
       expect.arrayContaining([
         "portfolio_manager",
@@ -106,9 +106,9 @@ describe("allKnownRoles", () => {
 // all (doing so produced phantom always-empty cards that don't correspond
 // to anything the real vendor site ever showed).
 describe("knownRolesForDisplayGroup", () => {
-  it("team_performance includes all 6 roles", () => {
+  it("team_performance includes all 7 roles", () => {
     const roles = knownRolesForDisplayGroup("team_performance");
-    expect(roles).toHaveLength(6);
+    expect(roles).toHaveLength(7);
     expect(roles).toEqual(expect.arrayContaining(allKnownRoles()));
   });
 

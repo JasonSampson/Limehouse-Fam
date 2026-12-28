@@ -1,7 +1,15 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { asyncHandler } from "../lib/asyncHandler.js";
-import { requireLogin, requirePermission } from "../auth/session.js";
-import { getScoredRoles } from "../db/kpiRepository.js";
+import { requireLogin, requirePermission, type AuthedRequest } from "../auth/session.js";
+import { z } from "zod";
+import { getScoredRoles, getKpiDefinitions } from "../db/kpiRepository.js";
+import { getLiveEntry, removeEntry, saveEntry } from "../db/kpiEntries.js";
+import { canViewRole, OVERRIDE_PERMISSION, ALL_ROLES_PERMISSION } from "../auth/teamPerformanceAccess.js";
+import { readWorkbook } from "../lib/xlsxRead.js";
+import { parseTracker, trackerQuarter } from "../kpi/tracker.js";
+import { getLatestTrackerUpload, saveTrackerUpload } from "../db/trackerUploads.js";
+import { loadOwnerLeads, loadPlanConversions, BDM_ROLE } from "../jobs/businessDevelopmentSync.js";
+import { newDoorRows } from "../kpi/businessDevelopment.js";
 import { periodToSnapshotLabel, resolvePeriod, quarterLabelToDateRange, periodEnumSchema, type PeriodKey } from "../kpi/period.js";
 import { logError } from "../lib/logger.js";
 import { mapWithConcurrency } from "../lib/concurrency.js";
@@ -77,7 +85,7 @@ const QUARTER_LABEL_PATTERN = /^\d{4}-Q[1-4]$/;
 // correctly lands on the REAL current quarter via periodToSnapshotLabel)
 // when no explicit quarter is given, so the page still defaults sensibly
 // on first load.
-teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePermission("dashboard.team_performance.view"), asyncHandler(async (req, res) => {
+teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePermission("dashboard.team_performance.view"), asyncHandler(async (req: AuthedRequest, res) => {
   try {
     const quarterParam = req.query.quarter;
     let snapshotLabel: string;
@@ -109,7 +117,11 @@ teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePe
     const resultsByQuarter = new Map(otherQuarters.map((label, i) => [label, otherResults[i]]));
     resultsByQuarter.set(snapshotLabel, roles);
 
-    const rolesWithTrend = roles.map((role) => ({
+    // Filtered here, not in the page, so nobody receives a role they may not see.
+    const permissions = req.user!.permissions;
+    const visibleRoles = roles.filter((role) => canViewRole(permissions, role.role));
+
+    const rolesWithTrend = visibleRoles.map((role) => ({
       ...role,
       trend: quarterLabelsThisYear.map((label) => {
         const match = resultsByQuarter.get(label)!.find((r) => r.role === role.role);
@@ -122,7 +134,15 @@ teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePe
       }),
     }));
 
-    res.json({ period: snapshotLabel, periodStart: from, periodEnd: to, roles: rolesWithTrend });
+    res.json({
+      period: snapshotLabel,
+      periodStart: from,
+      periodEnd: to,
+      roles: rolesWithTrend,
+      canOverride: permissions.includes(OVERRIDE_PERMISSION),
+      // The tracker speaks for several roles, so uploading needs both.
+      canUpload: permissions.includes(OVERRIDE_PERMISSION) && permissions.includes(ALL_ROLES_PERMISSION),
+    });
   } catch (err) {
     logError("GET /api/team-performance/roles failed", { error: String(err) });
     res.status(500).json({ error: "Failed to load Team Performance data." });
@@ -134,7 +154,16 @@ teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePe
 // "tap any KPI to see the data behind it" pattern. Only the KPIs with a
 // real, live-verified formula (2026-07-05) are wired here — anything else
 // 404s with a clear message rather than fabricating an explanation.
+function periodForExplain(quarterParam: unknown): string {
+  return typeof quarterParam === "string" && QUARTER_LABEL_PATTERN.test(quarterParam)
+    ? quarterParam
+    : periodToSnapshotLabel("this_quarter");
+}
+
 const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
+  "Comebacks": "New owners who cancel, back out or are released within 60 days of signing, from the new business tracker.",
+  "New Doors Signed": "Leads marked Won/Agreement Signed in LeadSimple's Prospective Owners pipeline, by signing date. Multi-family credit: 2-4 units = 2 doors, 5-9 = 4, 10+ = 6.",
+  "Plan-to-Plus Conversions": "Owners whose first Limehouse Plus management fee posted this quarter and who had been paying the Plan fee for more than 45 days before it. A new client who switches within 45 days is not a conversion. Counted once per owner.",
   "Portfolio Occupancy Rate": "Occupied units ÷ total managed units, including the 1 commercial property, excluding properties Jason's team has terminated management on but Buildium hasn't closed out yet. A unit counts as occupied only if it has a real Active lease with a current tenant on file.",
   "Delinquency Rate": "Sum of TotalBalance across active leases with a positive balance ÷ sum of monthly rent across all active leases. Source: Buildium /leases/outstandingbalances and the rent field on active leases.",
   "Reconciliation Accuracy": "Across active bank accounts, how many fully-completed months in this period have a finished bank reconciliation (statement ending date in that month, marked finished). A partial current month never counts. Accounts with $0 balance and no reconciliations are excluded (nothing to reconcile).",
@@ -193,6 +222,12 @@ const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
 // instead of an unrelated one.
 teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireLogin, requirePermission("dashboard.team_performance.view"), asyncHandler(async (req, res) => {
   const kpiName = req.params.kpiName;
+  // The records behind a number are as private as the number itself.
+  const role = typeof req.query.role === "string" ? req.query.role : "";
+  if (!canViewRole((req as AuthedRequest).user!.permissions, role)) {
+    res.status(403).json({ error: "You don't have permission to view this." });
+    return;
+  }
   const formula = KPI_EXPLAIN_FORMULAS[kpiName];
   if (!formula) {
     res.status(404).json({ error: `No live formula/drill-down wired up yet for "${kpiName}".` });
@@ -213,7 +248,48 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
   }
 
   try {
+    const definitions = await getKpiDefinitions("team_performance", periodForExplain(quarterParam));
+    if (!definitions.some((d) => d.role === role && d.kpiName === kpiName)) {
+      res.status(404).json({ error: `"${kpiName}" is not one of this role's KPIs for that quarter.` });
+      return;
+    }
+    // Show the spreadsheet's own rows when the number came from it.
+    const upload = role === BDM_ROLE ? await getLatestTrackerUpload() : null;
+    const fullQuarter = quarterLabelToDateRange(periodForExplain(quarterParam));
+    const sheet = upload ? trackerQuarter(upload.data, fullQuarter.from, fullQuarter.to) : null;
+    const sheetRows = sheet
+      ? kpiName === "New Doors Signed"
+        ? sheet.doorRows
+        : kpiName === "Comebacks"
+          ? sheet.comebackRows
+          : kpiName === "Plan-to-Plus Conversions"
+            ? sheet.conversionRows
+            : null
+      : null;
+    if (sheetRows) {
+      res.json({ kpiName, formula: "From your uploaded new business tracker spreadsheet.", rows: sheetRows, source: "spreadsheet" });
+      return;
+    }
     switch (kpiName) {
+      case "Comebacks": {
+        res.json({ kpiName, formula, rows: [] });
+        return;
+      }
+      case "New Doors Signed": {
+        res.json({ kpiName, formula, rows: newDoorRows(await loadOwnerLeads(), from, to), from, to });
+        return;
+      }
+      case "Plan-to-Plus Conversions": {
+        const [conversions, properties] = await Promise.all([loadPlanConversions(from, to), fetchProperties()]);
+        const addresses = propertyAddressById(properties);
+        const rows = conversions.map((c) => ({
+          owner: c.owner,
+          properties: c.propertyIds.map((id) => addresses.get(id) ?? id).join(", "),
+          firstPlusDate: c.firstPlusDate,
+        }));
+        res.json({ kpiName, formula, rows, from, to });
+        return;
+      }
       // CORRECTED 2026-07-19, per Jason directly, against a real vendor
       // screenshot: this used to return a bare unitId with no property
       // address or unit number at all (occupancyExplainRows) — the vendor's
@@ -450,3 +526,105 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
     res.status(502).json({ error: `Failed to load the data behind "${kpiName}".` });
   }
 }));
+
+// ---------------------------------------------------------------------------
+// Typed figures: quarter overrides, and monthly entries for KPIs that are
+// always typed (Google reviews). Needs the override permission AND the right
+// to see that role. Only quarters from 2027-Q1: earlier results are closed.
+const FIRST_EDITABLE_PERIOD = "2027-Q1";
+
+const entryBodySchema = z.object({
+  role: z.string().min(1).max(60),
+  kpiName: z.string().min(1).max(120),
+  period: z.string().regex(QUARTER_LABEL_PATTERN),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).nullable().default(null),
+  value: z.number().finite().min(0).max(1_000_000),
+  doorsRemoved: z.number().int().min(0).max(1000).default(0),
+  reason: z.string().trim().max(500).default(""),
+});
+
+teamPerformanceRoutes.post("/api/team-performance/entries", requireLogin, requirePermission("dashboard.team_performance.view"), requirePermission(OVERRIDE_PERMISSION), asyncHandler(async (req: AuthedRequest, res) => {
+  const parsed = entryBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Check the numbers entered and try again." });
+    return;
+  }
+  const entry = parsed.data;
+  if (!canViewRole(req.user!.permissions, entry.role)) {
+    res.status(403).json({ error: "You don't have permission to change this role." });
+    return;
+  }
+  if (entry.period < FIRST_EDITABLE_PERIOD || entry.period > periodToSnapshotLabel("this_quarter")) {
+    res.status(400).json({ error: "Only quarters from Q1 2027 up to the current one can be changed." });
+    return;
+  }
+  const definitions = await getKpiDefinitions("team_performance", entry.period);
+  const definition = definitions.find((d) => d.role === entry.role && d.kpiName === entry.kpiName);
+  if (!definition) {
+    res.status(404).json({ error: "That KPI doesn't apply to that quarter." });
+    return;
+  }
+  if (definition.entryMode === "monthly") {
+    const range = quarterLabelToDateRange(entry.period);
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    if (!entry.month || entry.month < range.from.slice(0, 7) || entry.month > range.to.slice(0, 7) || entry.month > thisMonth) {
+      res.status(400).json({ error: "Pick a month in this quarter that has started." });
+      return;
+    }
+  } else if (entry.month !== null || entry.reason === "") {
+    res.status(400).json({ error: "An override needs a short reason." });
+    return;
+  }
+  await saveEntry({
+    ...entry,
+    doorsRemoved: entry.role === BDM_ROLE && entry.kpiName === "Comebacks" ? entry.doorsRemoved : 0,
+    enteredBy: req.user!.id,
+  });
+  res.json({ ok: true });
+}));
+
+teamPerformanceRoutes.delete("/api/team-performance/entries/:id", requireLogin, requirePermission("dashboard.team_performance.view"), requirePermission(OVERRIDE_PERMISSION), asyncHandler(async (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const entry = Number.isInteger(id) && id > 0 ? await getLiveEntry(id) : null;
+  if (!entry) {
+    res.status(404).json({ error: "That entry no longer exists." });
+    return;
+  }
+  if (!canViewRole(req.user!.permissions, entry.role)) {
+    res.status(403).json({ error: "You don't have permission to change this role." });
+    return;
+  }
+  await removeEntry(id, req.user!.id);
+  res.json({ ok: true });
+}));
+
+// The new business tracker spreadsheet, sent as the raw file. Everything on it
+// is recalculated here (src/kpi/tracker.ts); the newest upload is in force.
+teamPerformanceRoutes.post(
+  "/api/team-performance/tracker",
+  requireLogin,
+  requirePermission("dashboard.team_performance.view"),
+  requirePermission(OVERRIDE_PERMISSION),
+  requirePermission(ALL_ROLES_PERMISSION),
+  express.raw({ type: "application/octet-stream", limit: "5mb" }),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: "Choose your tracker spreadsheet (.xlsx) first." });
+      return;
+    }
+    let parsed: ReturnType<typeof parseTracker>;
+    try {
+      parsed = parseTracker(readWorkbook(req.body));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "That file couldn't be read." });
+      return;
+    }
+    await saveTrackerUpload(parsed.data, req.user!.id);
+    res.json({
+      properties: parsed.data.properties.length,
+      upgrades: parsed.data.upgrades.length,
+      reviews: parsed.data.reviews.length,
+      warnings: parsed.warnings,
+    });
+  })
+);

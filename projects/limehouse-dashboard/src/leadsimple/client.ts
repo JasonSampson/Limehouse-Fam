@@ -1249,3 +1249,45 @@ export function workflowComplianceExplainRows(
     })
     .sort((a, b) => a.processName.localeCompare(b.processName));
 }
+
+// ============================================================================
+// Owner leads (Business Development Manager, from 2027-Q1): every deal in the
+// "10 Prospective Owners" pipeline. Confirmed live 2026-12-28: pipeline_id
+// filters correctly; limit is ignored (25 per page).
+export const PROSPECTIVE_OWNERS_PIPELINE_ID = "bb156de3-1ec7-4d02-98ed-d81583f2c2cc";
+
+const leadSimpleDealSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable().transform((n) => n ?? "(no name)"),
+  created_at: z.string(),
+  last_assigned_at: z.string().nullable(),
+  first_contacted_at: z.string().nullable(),
+  closed_at: z.string().nullable(),
+  num_units: z.number().nullable(),
+  stage: z.object({ name: z.string(), status: z.string() }),
+  properties: z
+    .array(
+      z.object({
+        address: z.string().nullable().default(null),
+        unit_count: z.number().nullable().default(null),
+      })
+    )
+    .default([]),
+});
+
+export async function fetchOwnerLeads(): Promise<LeadSimpleResult<Array<z.infer<typeof leadSimpleDealSchema>>>> {
+  return withConnectionGuard(async () => {
+    const all: Array<z.infer<typeof leadSimpleDealSchema>> = [];
+    let page = 1;
+    while (true) {
+      const result = await leadSimpleGet(
+        `/deals?pipeline_id=${PROSPECTIVE_OWNERS_PIPELINE_ID}&page=${page}`,
+        leadSimplePagedSchema(leadSimpleDealSchema)
+      );
+      all.push(...result.data);
+      if (page >= result.meta.total_pages) break;
+      page++;
+    }
+    return all;
+  });
+}

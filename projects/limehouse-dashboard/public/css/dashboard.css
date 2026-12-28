@@ -1724,6 +1724,9 @@ footer.app-footer {
 .excuse-panel { margin: 0 0 12px; }
 .excuse-line { font-size: 13px; margin: 0 0 6px; }
 .excuse-remove { background: none; border: none; color: var(--brand); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
-.excuse-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.excuse-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.excuse-help { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--brand); border-radius: 50%; color: var(--brand); font-size: 12px; font-weight: 700; cursor: help; }
+.excuse-tip { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(380px, calc(100vw - 32px)); z-index: 1000; padding: 12px 14px; background: #fff; color: #222; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); font-size: 13px; font-weight: 400; line-height: 1.45; text-align: left; }
+.excuse-help:hover .excuse-tip, .excuse-help:focus .excuse-tip { display: block; }
 .excuse-form select, .excuse-form input { padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 .excuse-form input { flex: 1; min-width: 200px; }

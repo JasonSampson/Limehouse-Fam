@@ -1307,6 +1307,18 @@ function wireKpiNameClicks() {
 
 // Excused payout dates, shown above the Owner Disbursement records, with the
 // Excuse button for people allowed to override.
+// The how-to, shown on hover (or tap) of the "?" beside the Excuse button.
+const EXCUSE_HELP = `<span class="excuse-help" tabindex="0" aria-label="How the Excuse button works">?
+  <span class="excuse-tip" role="tooltip">
+    <strong>Excusing a late payout</strong><br>
+    Use it when a payout was late for a reason we could not control, such as a payment processor outage.<br><br>
+    Pick the date, type the reason, and click Excuse. The score recalculates.<br><br>
+    It covers every late or reversed payout sent that day. On-time payouts are not affected.<br><br>
+    To undo, click "remove", then click again.<br><br>
+    If you typed your own number with Override, that number stays until you remove it.
+  </span>
+</span>`;
+
 function addExcusePanel(result) {
   const body = document.querySelector("#drill-down-overlay .modal-body");
   if (!body) return;
@@ -1330,8 +1342,11 @@ function addExcusePanel(result) {
             .join("")}</select>
           <input name="reason" type="text" maxlength="500" required placeholder="Reason, such as payment processor outage" aria-label="Reason">
           <button type="submit" class="entry-save">Excuse</button>
+          ${EXCUSE_HELP}
         </form>`
-      : "";
+      : result.canExcuse
+        ? `<p class="excuse-line">No late payouts left to excuse. ${EXCUSE_HELP}</p>`
+        : "";
   if (!list && !form) return;
 
   const panel = document.createElement("div");

@@ -8,7 +8,8 @@ import { getAllFinancialHistory } from "../db/financialHistory.js";
 import { getExcludedPropertyIds } from "../kpi/terminatedProperties.js";
 import { ACCOUNTING_BASIS } from "../buildium/financialHistorySync.js";
 import { logError } from "../lib/logger.js";
-import { requireLogin, requirePermission } from "../auth/session.js";
+import { requireLogin, requirePermission, type AuthedRequest } from "../auth/session.js";
+import { visiblePeriod } from "../auth/teamPerformanceAccess.js";
 
 export const ceoViewRoutes = Router();
 
@@ -26,7 +27,7 @@ const periodQuerySchema = periodEnumSchema.default("this_quarter");
 ceoViewRoutes.get("/api/ceo-view/roles", requireLogin, requirePermission("dashboard.ceo_view.view"), asyncHandler(async (req, res) => {
   const parsed = periodQuerySchema.safeParse(req.query.period);
   const period: PeriodKey = parsed.success ? parsed.data : "this_quarter";
-  const snapshotLabel = periodToSnapshotLabel(period);
+  const snapshotLabel = visiblePeriod((req as AuthedRequest).user!.permissions, periodToSnapshotLabel(period));
   try {
     const roles = await getScoredRoles(snapshotLabel, "ceo_view");
     res.json({ period: snapshotLabel, roles });

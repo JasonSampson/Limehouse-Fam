@@ -4,7 +4,14 @@ import { requireLogin, requirePermission, type AuthedRequest } from "../auth/ses
 import { z } from "zod";
 import { getScoredRoles, getKpiDefinitions } from "../db/kpiRepository.js";
 import { getLiveEntry, removeEntry, saveEntry } from "../db/kpiEntries.js";
-import { canViewRole, OVERRIDE_PERMISSION, ALL_ROLES_PERMISSION } from "../auth/teamPerformanceAccess.js";
+import {
+  canViewRole,
+  canViewPeriod,
+  visiblePeriod,
+  FIRST_STAFF_DATE,
+  OVERRIDE_PERMISSION,
+  ALL_ROLES_PERMISSION,
+} from "../auth/teamPerformanceAccess.js";
 import { readWorkbook } from "../lib/xlsxRead.js";
 import { parseTracker, trackerQuarter } from "../kpi/tracker.js";
 import { getLatestTrackerUpload, saveTrackerUpload } from "../db/trackerUploads.js";
@@ -99,6 +106,7 @@ teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePe
       const period: PeriodKey = parsed.success ? parsed.data : "this_quarter";
       snapshotLabel = periodToSnapshotLabel(period);
     }
+    snapshotLabel = visiblePeriod(req.user!.permissions, snapshotLabel);
 
     const { from, to } = quarterLabelToDateRange(snapshotLabel);
 
@@ -142,6 +150,7 @@ teamPerformanceRoutes.get("/api/team-performance/roles", requireLogin, requirePe
       periodStart: from,
       periodEnd: to,
       roles: rolesWithTrend,
+      seesHistory: permissions.includes(ALL_ROLES_PERMISSION),
       canOverride: permissions.includes(OVERRIDE_PERMISSION),
       // The tracker speaks for several roles, so uploading needs both.
       canUpload: permissions.includes(OVERRIDE_PERMISSION) && permissions.includes(ALL_ROLES_PERMISSION),
@@ -250,6 +259,12 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
     const parsed = periodQuerySchema.safeParse(req.query.period);
     const period: PeriodKey = parsed.success ? parsed.data : "this_quarter";
     ({ from, to } = resolvePeriod(period));
+  }
+  // Both the quarter asked about and the dates it resolves to.
+  const { permissions } = (req as AuthedRequest).user!;
+  if (!canViewPeriod(permissions, periodForExplain(quarterParam)) || (from < FIRST_STAFF_DATE && !permissions.includes(ALL_ROLES_PERMISSION))) {
+    res.status(403).json({ error: "You don't have permission to view this." });
+    return;
   }
 
   try {

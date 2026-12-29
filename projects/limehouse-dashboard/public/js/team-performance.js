@@ -126,8 +126,10 @@ function quarterTabsForYear(year) {
   const previous = `${Number(year) - 1}-Q4`;
   const next = `${Number(year) + 1}-Q1`;
   if (previous >= "2026-Q4") tabs.unshift(previous);
-  if (next <= currentQuarterLabel()) tabs.push(next);
-  return tabs;
+  // The first quarter of the new KPIs can be previewed before it starts.
+  if (next <= currentQuarterLabel() || next === FIRST_EDITABLE_PERIOD) tabs.push(next);
+  // 2026 is only for people who see all roles; the server enforces the same.
+  return tpRolesData.seesHistory ? tabs : tabs.filter((label) => label >= FIRST_EDITABLE_PERIOD);
 }
 
 // "2026-09-30" -> "September 30, 2026" — full month name, matching the
@@ -192,8 +194,9 @@ function renderUnlockedView() {
   // screenshot: periodEnd is the quarter's REAL calendar end (e.g.
   // 2026-09-30 for Q3), not clamped to today — so comparing it against
   // today's date is exactly "has this quarter actually finished yet."
-  const inProgressBannerHtml =
-    tpRolesData.periodEnd > asOf
+  const inProgressBannerHtml = tpRolesData.periodStart > asOf
+    ? `<div class="tp-in-progress-banner"><strong>Preview</strong>${formatQuarterLabel(period)} starts ${formatLongDate(tpRolesData.periodStart)}. There are no scores until then.</div>`
+    : tpRolesData.periodEnd > asOf
       ? `<div class="tp-in-progress-banner"><strong>In progress</strong>${formatQuarterLabel(period)} · ${formatDateRange(dateRange)} ends ${formatLongDate(tpRolesData.periodEnd)} — data is still accumulating.</div>`
       : "";
 
@@ -392,7 +395,7 @@ function renderRoleDetail(roleDisplayName) {
 
   detailEl.innerHTML = `
     <div class="role-detail-top">
-      ${ringGaugeHtml({ canvasId: ringCanvasId, percent: role.percentOfMax, size: 84, color: ringColorForTeamPerformance(role.percentOfMax) })}
+      ${ringGaugeHtml({ canvasId: ringCanvasId, percent: role.percentOfMax, size: 84, color: ringColorForTeamPerformance(role.percentOfMax), label: tpRolesData.periodStart > new Date().toISOString().slice(0, 10) || (noBonus && !role.scoredKpiCount) ? "—" : undefined })}
       <div class="role-detail-top-text">
         <p class="role-name-heading">${escapeHtml(roleDisplayName)}</p>
         <p class="role-summary-line" style="margin-bottom:0;">${role.kpis.length} accountability KPIs · ${
@@ -423,7 +426,7 @@ function renderRoleDetail(roleDisplayName) {
       <p class="section-title" style="margin-bottom:6px;">${noBonus ? "This Quarter" : "Quarterly Bonus Estimate"}</p>
       <p class="role-summary-line">${noBonus ? `${role.scoredKpiCount} of ${role.kpis.length} KPIs have data` : summaryLine}</p>
       <div class="big-row">
-        <span class="big">${noBonus ? `${onTarget} of ${role.scoredKpiCount}` : formatCurrency(role.totalPayoutUsd)}</span>
+        <span class="big">${noBonus ? role.scoredKpiCount ? `${onTarget} of ${role.scoredKpiCount}` : "—" : formatCurrency(role.totalPayoutUsd)}</span>
         <span style="font-size:14px;color:var(--text-muted);font-weight:600;">${noBonus ? "on target" : `of ${formatCurrency(role.maxBonusUsd)} max`}</span>
       </div>
     </div>
@@ -496,7 +499,9 @@ function renderKpiRow(k, index, editable, noBonus) {
   const badges = k.sourceSystem.map((source) => `<span class="kpi-badge">${SOURCE_BADGE[source] ?? escapeHtml(source)}</span>`).join("");
   const note = KPI_NOTE[k.kpiName] && !k.definition ? `<span class="kpi-note">${KPI_NOTE[k.kpiName]}</span>` : "";
   // 1099s are marked by hand from 2027, so there are no records to open.
-  const name = KPIS_WITHOUT_DRILLDOWN.has(k.kpiName) || (k.definition && k.kpiName === "1099 Compliance")
+  // Nor is there anything to open for a quarter that hasn't started.
+  const notStarted = tpRolesData.periodStart > new Date().toISOString().slice(0, 10);
+  const name = notStarted || KPIS_WITHOUT_DRILLDOWN.has(k.kpiName) || (k.definition && k.kpiName === "1099 Compliance")
     ? `<span class="kpi-name">${escapeHtml(k.kpiName)}</span>`
     : `<span class="kpi-name-link" data-kpi-name="${escapeHtml(k.kpiName)}">${escapeHtml(k.kpiName)} ›</span>`;
   const definition = k.definition ? `<div class="kpi-definition">${escapeHtml(k.definition)}</div>` : "";

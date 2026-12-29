@@ -1,26 +1,16 @@
-// Tab 3: CEO View. No separate password (uses the main session). Two parts,
-// fetched independently via Promise.allSettled so a failure in one doesn't
+// Tab 3: CEO View. No separate password (uses the main session). Financials
+// only: balances and income are fetched independently via Promise.allSettled so a failure in one doesn't
 // blank the other:
-// 1) Gross Income / Net Income / Revenue Per Unit — charts + tiles, from
+// Gross Income / Net Income / Revenue Per Unit — charts + tiles, from
 //    /api/ceo-view/income. The route exists and returns a well-formed
 //    shape, but the underlying Buildium GL numbers are flagged `unverified:
 //    true` by the API itself (no live Buildium credentials yet for this
 //    project) — shown with a small note rather than hidden, since the
 //    numbers ARE real once a live key exists and the shape won't change.
-// 2) Performance by Role — PM / APM / BC rollup cards fed by the same
-//    scoring engine as Team Performance, via /api/ceo-view/roles.
-
-const CEO_ROLE_ORDER = ["Portfolio Manager", "Portfolio Coordinator", "Bookkeeping Coordinator"];
-const CEO_ROLE_ABBREV = {
-  "Portfolio Manager": "PM",
-  "Portfolio Coordinator": "PC",
-  "Bookkeeping Coordinator": "BC",
-};
 
 document.addEventListener("DOMContentLoaded", () => {
   renderHeader("ceo");
   loadCeoView();
-  window.addEventListener("lh:period-changed", loadCeoView);
   window.addEventListener("lh:sync-complete", loadCeoView);
 });
 
@@ -33,13 +23,11 @@ async function loadCeoView() {
   const content = document.getElementById("page-content");
   content.innerHTML = `<p class="loading-text">Loading CEO View…</p>`;
 
-  const [rolesResult, incomeResult, balancesResult] = await Promise.allSettled([
-    apiGet(`/api/ceo-view/roles?period=${getStoredPeriod()}`),
+  const [incomeResult, balancesResult] = await Promise.allSettled([
     apiGet("/api/ceo-view/income"),
     apiGet("/api/ceo-view/account-balances"),
   ]);
 
-  const rolesData = rolesResult.status === "fulfilled" ? rolesResult.value : null;
   const incomeData = incomeResult.status === "fulfilled" ? incomeResult.value : null;
   const balancesData = balancesResult.status === "fulfilled" ? balancesResult.value : null;
   currentIncomeData = incomeData;
@@ -48,10 +36,8 @@ async function loadCeoView() {
     <p class="context-line">CEO VIEW · FINANCIAL PERFORMANCE</p>
     ${renderTopTileRow(balancesData, incomeData)}
     ${renderFinancialCharts(incomeData)}
-    ${rolesData ? renderPerformanceByRole(rolesData) : renderRolesCouldNotLoad()}
   `;
 
-  wireRoleKpiClicks();
   wireCeoTileClicks();
 }
 
@@ -219,15 +205,6 @@ function renderRpuTile(lastMonth, avg12MoRpu) {
   `;
 }
 
-function renderRolesCouldNotLoad() {
-  return `
-    <div class="section">
-      <p class="section-title">Performance by Role · tap any KPI to see the data behind it</p>
-      ${notConnectedBox("Couldn't load", "Role scorecards didn't come back just now. Try Sync Now, or reload the page.")}
-    </div>
-  `;
-}
-
 // months come back sorted oldest-to-newest (see summarizeMonthlyFinancials
 // in src/kpi/financialSummary.ts). REORGANIZED 2026-07-26: the YTD/last-
 // month tiles that used to sit directly under each chart moved up into
@@ -342,149 +319,6 @@ function formatMonthLabel(yyyyMm) {
   const [year, month] = yyyyMm.split("-").map(Number);
   const d = new Date(Date.UTC(year, month - 1, 1));
   return d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
-}
-
-function renderPerformanceByRole(rolesData) {
-  // Match against roleDisplayName (genuine role name, e.g. "Portfolio
-  // Manager") — same fix as Team Performance's team-performance.js. The old
-  // `displayLabel` field this matched against was actually a per-KPI label,
-  // not a role name, so this lookup never succeeded. The API now always
-  // includes every known role (empty kpis array for ones with none
-  // configured, e.g. Marketing Specialist under team_performance) rather
-  // than omitting it, so renderRoleCard's `!role` branch below is a
-  // defensive fallback, not a required workaround.
-  const byName = new Map(rolesData.roles.map((r) => [r.roleDisplayName, r]));
-  const extraRoles = rolesData.roles.map((r) => r.roleDisplayName).filter((name) => !CEO_ROLE_ORDER.includes(name));
-  const orderedNames = [...CEO_ROLE_ORDER, ...extraRoles];
-  const orderedRoles = orderedNames.map((name) => ({ role: byName.get(name), name }));
-
-  return `
-    <div class="section">
-      <p class="section-title">Performance by Role · tap any KPI to see the data behind it</p>
-      <div class="role-pill-row">
-        ${orderedRoles.map(({ role, name }) => renderRolePill(role, name)).join("")}
-      </div>
-      ${orderedRoles.map(({ role, name }) => renderRoleCard(role, name)).join("")}
-    </div>
-  `;
-}
-
-// Status is derived from each role's KPI bands: off-track if any KPI is
-// "red", at-risk if any is "good"/"better" (but none red), on-track
-// otherwise. Roles with no scored KPIs yet show as on-track (neutral)
-// rather than implying a problem that isn't there.
-function roleStatus(role) {
-  if (!role || role.kpis.length === 0) return "on-track";
-  const withData = role.kpis.filter((k) => k.hasData);
-  if (withData.some((k) => k.band === "red")) return "off-track";
-  if (withData.some((k) => k.band === "good" || k.band === "better")) return "at-risk";
-  return "on-track";
-}
-
-function renderRolePill(role, fallbackName) {
-  const roleDisplayName = role ? role.roleDisplayName : fallbackName;
-  const abbrev = CEO_ROLE_ABBREV[roleDisplayName] || roleDisplayName;
-  const status = roleStatus(role);
-  const onTarget = role ? role.kpis.filter((k) => k.hasData && k.band === "best").length : 0;
-  const scored = role ? role.kpis.filter((k) => k.hasData).length : 0;
-  return `
-    <span class="role-pill">
-      <span class="status-dot status-${status}"></span>
-      ${abbrev} · ${roleDisplayName} · ${onTarget}/${scored || "—"} on tgt
-    </span>
-  `;
-}
-
-function renderRoleCard(role, fallbackName) {
-  const roleDisplayName = role ? role.roleDisplayName : fallbackName;
-  const abbrev = CEO_ROLE_ABBREV[roleDisplayName] || roleDisplayName;
-
-  // Role absent from the API response gets the same empty-card treatment
-  // as a role present with an empty kpis array (defensive fallback — see
-  // comment in renderPerformanceByRole above).
-  if (!role || role.kpis.length === 0) {
-    return `
-      <div class="role-card">
-        <div class="role-card-header">
-          <span class="role-card-title">${abbrev} · ${roleDisplayName}</span>
-        </div>
-        <p class="tile-sub" style="margin-top:8px;">No measurable KPIs defined yet for this role.</p>
-      </div>
-    `;
-  }
-
-  const withData = role.kpis.filter((k) => k.hasData);
-  const onTarget = withData.filter((k) => k.band === "best").length;
-  const atRisk = withData.filter((k) => k.band === "good" || k.band === "better").length;
-  const offTrack = withData.filter((k) => k.band === "red").length;
-  const status = roleStatus(role);
-  const statusLabel = { "on-track": "On track", "at-risk": "At risk", "off-track": "Off track" }[status];
-  const fractionCanvasId = `fraction-ring-${abbrev.replace(/\W+/g, "")}`;
-  const fractionPercent = withData.length > 0 ? Math.round((onTarget / withData.length) * 100) : 0;
-
-  return `
-    <div class="role-card">
-      <div class="role-card-header">
-        <span class="role-card-title">${abbrev} · ${role.roleDisplayName}</span>
-        <span class="status-pill status-${status}">${statusLabel}</span>
-      </div>
-      <div class="role-card-body">
-        ${ringGaugeHtml({ canvasId: fractionCanvasId, percent: fractionPercent, size: 56, label: `${onTarget}/${withData.length}` })}
-        <div class="role-card-kpi-list">
-          <span class="role-card-stats" style="margin-bottom:6px;display:flex;">
-            <span>${onTarget} on tgt</span>
-            <span>${withData.length} scored</span>
-            <span>${atRisk} at-risk</span>
-            <span>${offTrack} off-track</span>
-          </span>
-          ${role.kpis
-            .map(
-              (k) => `
-            <div class="role-kpi-row" data-kpi-name="${k.kpiName}" data-role="${role.roleDisplayName}">
-              <span class="role-kpi-row-left">
-                <span class="status-dot status-${kpiStatusDot(k)}"></span>
-                <span class="source-tag">BD</span>
-                ${k.kpiName}
-              </span>
-              <span class="role-kpi-row-right">
-                ${bandPillCeo(k.band, k.hasData)}
-                <span class="${k.hasData ? `actual-${k.band}` : ""}">${k.hasData && !(k.definition && k.perKpiMax === 0) ? formatCurrency(k.payoutUsd) : ""}</span>
-              </span>
-            </div>
-          `
-            )
-            .join("")}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function kpiStatusDot(k) {
-  if (!k.hasData || !k.band) return "on-track";
-  if (k.band === "red") return "off-track";
-  if (k.band === "good" || k.band === "better") return "at-risk";
-  return "on-track";
-}
-
-function bandPillCeo(band, hasData) {
-  if (!hasData || !band) return `<span class="band-pill band-none">No data</span>`;
-  const labels = { best: "Best", better: "Better", good: "Good", red: "Red" };
-  return `<span class="band-pill band-${band}">${labels[band]}</span>`;
-}
-
-function wireRoleKpiClicks() {
-  document.querySelectorAll(".role-kpi-row").forEach((el) => {
-    el.addEventListener("click", () => {
-      openDrillDownModal({
-        title: el.dataset.kpiName,
-        columns: [],
-        rows: [],
-        emptyText:
-          "The data behind this KPI (Target vs Actual detail) isn't wired up yet — only the score band and payout are live right now.",
-      });
-    });
-  });
 }
 
 // ADDED 2026-07-29, per Jason directly: "RPU — Last Month" drill-down —

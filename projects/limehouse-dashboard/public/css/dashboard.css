@@ -1457,14 +1457,10 @@ table.kpi-table td:not(:first-child) {
 /* ADDED 2026-07-19, per Jason directly, pixel-sampled from the vendor's
    real Team Performance screenshot — the vendor's green/amber/orange/red
    band colors measurably differ from this dashboard's site-wide --lime-*
-   palette (used 30+ times across Dashboard/CEO View for unrelated things
+   palette (used 30+ times across the dashboard for unrelated things
    like occupancy trend lines). Jason confirmed: match Team Performance
-   only, do NOT change the global palette — .band-best/.band-better/
-   .band-good/.band-red and .legend-dot.band-* are ALSO used by
-   ceo-view.js's own KPI pills (bandPillCeo(), same shared class names),
-   so these overrides are scoped to .tp-page (team-performance.html's own
-   <body> class) rather than edited in place, which would have leaked into
-   CEO View too. */
+   only, do NOT change the global palette, so these overrides are scoped to
+   .tp-page (team-performance.html's own <body> class). */
 .tp-page .band-best { color: #3b6d11; }
 .tp-page .band-better { color: #d68910; }
 .tp-page .band-good { color: #993c1d; }
@@ -1502,152 +1498,6 @@ table.kpi-table td:not(:first-child) {
   margin-bottom: 6px;
 }
 
-/* ---------- CEO View role rollup cards ---------- */
-
-.role-card {
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 14px;
-  margin-bottom: 14px;
-}
-
-.role-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.role-card-title {
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.role-card-stats {
-  font-size: 12.5px;
-  color: var(--text-muted);
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.role-kpi-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 8px 4px;
-  border-top: 1px solid #f0f1f3;
-  font-size: 13.5px;
-  cursor: pointer;
-}
-
-.role-kpi-row:hover {
-  background: #fafbfc;
-}
-
-.role-kpi-row-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.role-kpi-row-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.status-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: inline-block;
-}
-
-.status-dot.status-on-track { background: var(--lime-green); }
-.status-dot.status-at-risk { background: var(--lime-amber); }
-.status-dot.status-off-track { background: var(--lime-red); }
-
-/* ---------- CEO View: role summary pill row ---------- */
-
-.role-pill-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.role-pill {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 6px 12px;
-  font-size: 12.5px;
-  font-weight: 600;
-  box-shadow: var(--shadow);
-}
-
-/* ---------- CEO View: role card status pill + fraction ring ---------- */
-
-.role-card {
-  position: relative;
-}
-
-.status-pill {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 20px;
-}
-
-.status-pill.status-on-track { background: #e6f6ea; color: var(--lime-green); }
-.status-pill.status-at-risk { background: #fbf0dc; color: var(--lime-amber); }
-.status-pill.status-off-track { background: #fbe6e6; color: var(--lime-red); }
-
-.role-card-body {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-}
-
-.fraction-ring {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  flex-shrink: 0;
-}
-
-.fraction-ring-value {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.role-card-kpi-list {
-  flex: 1;
-  min-width: 0;
-}
-
-.source-tag {
-  font-size: 9.5px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #eef0f3;
-  color: var(--text-muted);
-  margin-right: 4px;
-}
-
 footer.app-footer {
   text-align: center;
   font-size: 12px;
@@ -1669,10 +1519,6 @@ footer.app-footer {
 
   .donut-canvas-wrap {
     margin: 0 auto;
-  }
-
-  .role-card-body {
-    flex-direction: column;
   }
 
   .role-detail-top {

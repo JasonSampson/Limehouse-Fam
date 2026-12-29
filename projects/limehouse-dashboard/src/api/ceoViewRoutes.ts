@@ -1,7 +1,5 @@
 import { Router } from "express";
 import { asyncHandler } from "../lib/asyncHandler.js";
-import { getScoredRoles } from "../db/kpiRepository.js";
-import { periodToSnapshotLabel, periodEnumSchema, type PeriodKey } from "../kpi/period.js";
 import { fetchActiveResidentialUnits, fetchBankAccounts } from "../buildium/client.js";
 import { revenuePerUnit } from "../kpi/financialSummary.js";
 import { getAllFinancialHistory } from "../db/financialHistory.js";
@@ -9,34 +7,12 @@ import { getExcludedPropertyIds } from "../kpi/terminatedProperties.js";
 import { ACCOUNTING_BASIS } from "../buildium/financialHistorySync.js";
 import { logError } from "../lib/logger.js";
 import { requireLogin, requirePermission, type AuthedRequest } from "../auth/session.js";
-import { visiblePeriod } from "../auth/teamPerformanceAccess.js";
 
 export const ceoViewRoutes = Router();
 
 // CEO View is Admin-only (fixed 2026-07-04 — it previously had no gate at
 // all, a real bug: its own comment used to claim "not password-gated...
-// per project brief," but that brief has changed. Same underlying role
-// scoring as Team Performance, different display_group/labels (Neo's
-// migration 0002 comment: "Assistant Property Manager" here vs. "Portfolio
-// Assistant" under team_performance for the same role).
-// CONSOLIDATED 2026-07-30, per Judge's code-quality review — see
-// periodEnumSchema's own comment in src/kpi/period.ts. This route
-// defaults to "this_quarter", unlike Dashboard/RentEngine's "this_month".
-const periodQuerySchema = periodEnumSchema.default("this_quarter");
-
-ceoViewRoutes.get("/api/ceo-view/roles", requireLogin, requirePermission("dashboard.ceo_view.view"), asyncHandler(async (req, res) => {
-  const parsed = periodQuerySchema.safeParse(req.query.period);
-  const period: PeriodKey = parsed.success ? parsed.data : "this_quarter";
-  const snapshotLabel = visiblePeriod((req as AuthedRequest).user!.permissions, periodToSnapshotLabel(period));
-  try {
-    const roles = await getScoredRoles(snapshotLabel, "ceo_view");
-    res.json({ period: snapshotLabel, roles });
-  } catch (err) {
-    logError("GET /api/ceo-view/roles failed", { error: String(err) });
-    res.status(500).json({ error: "Failed to load CEO View data." });
-  }
-}));
-
+// per project brief," but that brief has changed.
 // ============================================================================
 // CEO View income charts: Gross Income / Net Income / Revenue-per-Unit by
 // month, 2018-01 through the current (still-open) month.

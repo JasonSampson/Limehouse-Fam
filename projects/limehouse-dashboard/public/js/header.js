@@ -18,7 +18,7 @@ function renderHeader(activeTab) {
       <span class="units-summary" id="units-summary"></span>
     </div>
     <div class="header-controls">
-      <select id="period-select">
+      <select id="period-select" ${activeTab === "ceo" ? "hidden" : ""}>
         ${Object.entries(PERIOD_LABELS)
           .map(([val, label]) => `<option value="${val}" ${val === period ? "selected" : ""}>${label}</option>`)
           .join("")}

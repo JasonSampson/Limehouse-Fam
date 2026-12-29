@@ -62,6 +62,7 @@ import { getExcludedPropertyIds } from "../kpi/terminatedProperties.js";
 import { getKpiDefinitionIdsByName, upsertKpiSnapshot } from "../db/kpiRepository.js";
 import { syncBusinessDevelopmentKpis, BDM_ROLE } from "./businessDevelopmentSync.js";
 import { syncBookkeepingKpis, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "./bookkeepingSync.js";
+import { syncPortfolioCoordinatorKpis, COORDINATOR_ROLE, COORDINATOR_2027 } from "./portfolioCoordinatorSync.js";
 import { fetchGoogleReviewSummary } from "../google/placesClient.js";
 import { upsertTodaySnapshot } from "../db/googleReviewSnapshots.js";
 
@@ -410,6 +411,19 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
       }
     }
 
+    // Portfolio Coordinator, from 2027-Q1.
+    if (isLeadSimpleConnected()) {
+      for (const quarter of quartersToRefresh(now)) {
+        try {
+          if ((await getKpiDefinitionIdsByName(COORDINATOR_ROLE, "Renewal Offer Timeliness", quarter.period)).length > 0) {
+            await syncPortfolioCoordinatorKpis(writeSnapshotForEveryDisplayGroup, quarter.period, quarter.from, quarter.to, quarter.asOf);
+          }
+        } catch (err) {
+          logError("Portfolio Coordinator KPI sync failed", { period: quarter.period, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+    }
+
     // Portfolio Manager
     const [allUnits, activeLeases, excludedPropertyIds] = await Promise.all([
       fetchActiveManagedUnits(),
@@ -474,7 +488,7 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
     // asOfDate), same window shape as Lease Renewal Rate above, not the
     // "current month only" window Days on Market/Showing Completion Rate
     // use.
-    if (isLeadSimpleConnected()) {
+    if (isLeadSimpleConnected() && period < COORDINATOR_2027) {
       const moveInTasks = await fetchMoveInTasks(periodStart);
       if (moveInTasks.connected && moveInTasks.data) {
         const propertyReadiness = summarizePropertyReadiness(moveInTasks.data, periodStart, asOfDate);

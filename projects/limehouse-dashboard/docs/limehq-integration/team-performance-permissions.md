@@ -35,3 +35,7 @@ People pick up changes the next time they sign in to the dashboard.
 The dashboard's internal names for three roles are still the old ones
 (Portfolio Assistant, Leasing Specialist, Administrative Assistant). The keys
 above stay the same when the on-screen names change.
+
+From 2027 the `team_performance_portfolio_assistant` key controls the
+**Portfolio Coordinator** tab. Only its label in LimeHQ needs to read
+"Team Performance role: Portfolio Coordinator".

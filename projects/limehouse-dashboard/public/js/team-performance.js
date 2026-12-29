@@ -4,7 +4,7 @@
 
 const ROLE_TAB_ORDER = [
   "Portfolio Manager",
-  "Portfolio Assistant",
+  "Portfolio Coordinator",
   "Bookkeeping Coordinator",
   "Leasing Specialist",
   "Marketing Specialist",
@@ -399,7 +399,11 @@ function renderRoleDetail(roleDisplayName) {
       <div class="role-detail-top-text">
         <p class="role-name-heading">${escapeHtml(roleDisplayName)}</p>
         <p class="role-summary-line" style="margin-bottom:0;">${role.kpis.length} accountability KPIs · ${
-          noBonus ? "reviewed at year end, no quarterly bonus" : `$${formatNumber(role.maxBonusUsd)} max quarterly bonus`
+          noBonus
+            ? BONUS_NOT_SET_ROLES.has(role.role)
+              ? "quarterly bonus amount not set yet"
+              : "reviewed at year end, no quarterly bonus"
+            : `$${formatNumber(role.maxBonusUsd)} max quarterly bonus`
         }</p>
       </div>
     </div>
@@ -490,9 +494,62 @@ function doorsTakenOff(roleDisplayName) {
   return role?.kpis.find((k) => k.kpiName === "Comebacks")?.override?.doorsRemoved ?? 0;
 }
 
+const BONUS_NOT_SET_ROLES = new Set(["portfolio_assistant"]);
+
 // From 2027 a role may carry no bonus at all; its KPIs inform a year-end review.
 function isNoBonusRole(role) {
   return role.kpis.length > 0 && role.maxBonusUsd === 0 && role.kpis.some((k) => k.definition);
+}
+
+// Everything that moves each figure, shown on the KPI itself. These describe
+// src/kpi/portfolioCoordinator.ts: change the two together.
+const KPI_AFFECTS = {
+  "Portfolio Coordinator": {
+    "Applicant Response Timeliness": [
+      "The clock starts when the application arrives in LeadSimple and stops at the first email ticked done on the file, whoever sends it.",
+      "Only emails count. Calls and texts don't show.",
+      "Over 24 hours is late. Weekends and federal holidays don't count.",
+      "A file closed within 24 hours with no email isn't counted.",
+    ],
+    "Application Processing Time": [
+      "The clock starts when the application arrives. If the file gets an \"Application Complete Now?\" task, it starts when that task is ticked.",
+      "If that task is never ticked and the file isn't sent on, the application isn't counted.",
+      "The clock stops when the \"Applicant - Approved or Denied?\" task opens for the Portfolio Manager.",
+      "Weekends and federal holidays don't count.",
+      "Still open after 48 hours: counts its hours so far.",
+      "Applicant Unresponsive, never sent to the Portfolio Manager: not counted. These are listed when you open this KPI.",
+      "Closed any other way without reaching the Portfolio Manager: counts if it was closed after 48 hours.",
+      "Renaming either task in LeadSimple would stop this working.",
+    ],
+    "Renewal Offer Timeliness": [
+      "The offer is due 90 days before the lease ends. It counts as sent when the \"Review and Send Offer Letter and Renewal Lease\" task is ticked.",
+      "89 days ahead or less is late. An offer still not sent after its due date is late.",
+      "Each offer counts in the quarter it was due, or as soon as it's sent if that's earlier in the same quarter.",
+      "Not counted: a file closed as owner selling, relisting or leaving on or before the due date.",
+      "Not counted: an Owner/Tenant Non-Renewal with no offer sent.",
+    ],
+    "Task Completion Rate": [
+      "To-do and process tasks assigned to assistant@limehousepm.com. Emails and calls aren't counted.",
+      "On time means ticked on or before the due date. A task counts once its due date arrives.",
+      "Overdue and still open is late.",
+      "Skipped tasks and tasks with no due date aren't counted.",
+      "The due date LeadSimple shows now is the one used, so moving it changes the result.",
+    ],
+    "Google Reviews Generated": [
+      "Rows on the tracker's Google Reviews tab with \"Portfolio Coordinator\" as the role, counted by review date.",
+      "Updates when the tracker is uploaded on the Business Development Manager tab.",
+      "A finished month with none listed counts as 0.",
+      "A number typed here for a month replaces the tracker's number for that month.",
+      "Judged on the quarter's total.",
+    ],
+  },
+};
+
+function renderKpiAffects(kpiName) {
+  const lines = KPI_AFFECTS[tpActiveRole]?.[kpiName];
+  if (!lines) return "";
+  const items = lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("");
+  return `<details class="kpi-affects"><summary>What affects this</summary><ul>${items}</ul></details>`;
 }
 
 function renderKpiRow(k, index, editable, noBonus) {
@@ -504,7 +561,9 @@ function renderKpiRow(k, index, editable, noBonus) {
   const name = notStarted || KPIS_WITHOUT_DRILLDOWN.has(k.kpiName) || (k.definition && k.kpiName === "1099 Compliance")
     ? `<span class="kpi-name">${escapeHtml(k.kpiName)}</span>`
     : `<span class="kpi-name-link" data-kpi-name="${escapeHtml(k.kpiName)}">${escapeHtml(k.kpiName)} ›</span>`;
-  const definition = k.definition ? `<div class="kpi-definition">${escapeHtml(k.definition)}</div>` : "";
+  const definition = k.definition
+    ? `<div class="kpi-definition">${escapeHtml(k.definition)}</div>${renderKpiAffects(k.kpiName)}`
+    : "";
   const steps = k.paySteps
     ? `<div class="kpi-steps">${k.paySteps
         .map((step) => `${k.targetOperator === ">=" ? `${step.at}+` : step.at} = ${formatCurrency(step.usd)}`)
@@ -755,6 +814,33 @@ const BOOKKEEPING_EXPLAIN_COLUMNS = {
     { label: "On time", render: (r) => (r.excused ? `excused: ${r.excused}` : r.onTime ? "yes" : "no") },
   ],
 };
+
+// Portfolio Coordinator records, named by the server in result.columns.
+const coordinatorApplicationColumns = (doneLabel) => [
+  { label: "Application", key: "name" },
+  { label: "Received", render: (r) => formatShortMonthDayYear(r.startedAt) },
+  { label: doneLabel, render: (r) => (r.doneAt ? formatShortMonthDayYear(r.doneAt) : r.excluded ? "unresponsive" : "not yet") },
+  { label: "Hours", key: "hours" },
+  { label: "On time", render: (r) => (r.excluded ? "not counted" : r.onTime ? "yes" : "no") },
+];
+Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
+  coordinatorResponse: coordinatorApplicationColumns("Emailed"),
+  coordinatorProcessing: coordinatorApplicationColumns("To manager"),
+  coordinatorRenewals: [
+    { label: "Property", key: "name" },
+    { label: "Lease ends", render: (r) => formatMMDDYYYY(r.leaseEnd) },
+    { label: "Offer due", render: (r) => formatMMDDYYYY(r.offerBy) },
+    { label: "Offer sent", render: (r) => (r.offerSentDate ? formatMMDDYYYY(r.offerSentDate) : "not sent") },
+    { label: "On time", render: (r) => (r.onTime ? "yes" : "no") },
+  ],
+  coordinatorTasks: [
+    { label: "Task", key: "description" },
+    { label: "Process", key: "processName" },
+    { label: "Due", render: (r) => formatMMDDYYYY(r.dueDate) },
+    { label: "Done", render: (r) => (r.completedDate ? formatMMDDYYYY(r.completedDate) : "not yet") },
+    { label: "On time", render: (r) => (r.onTime ? "yes" : "no") },
+  ],
+});
 
 const SHEET_EXPLAIN_COLUMNS = {
   "New Doors Signed": [
@@ -1286,7 +1372,7 @@ function wireKpiNameClicks() {
           (result.source === "spreadsheet" ? SHEET_EXPLAIN_COLUMNS : KPI_EXPLAIN_COLUMNS)[kpiName] ??
           [];
         openDrillDownModal({
-          title: resolveKpiTitle(kpiName, result),
+          title: result.columns ? kpiName : resolveKpiTitle(kpiName, result),
           // The older subtitle and note describe the monthly method.
           subtitle: result.columns ? undefined : buildKpiSubtitle(kpiName, result),
           note: result.columns ? result.formula : buildKpiNote(kpiName, result),

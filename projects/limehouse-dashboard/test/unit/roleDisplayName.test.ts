@@ -12,7 +12,7 @@ import { roleDisplayName, allKnownRoles, knownRolesForDisplayGroup } from "../..
 describe("roleDisplayName (team_performance / default)", () => {
   it("maps all 6 known Limehouse roles to their correct human-readable name", () => {
     expect(roleDisplayName("portfolio_manager")).toBe("Portfolio Manager");
-    expect(roleDisplayName("portfolio_assistant")).toBe("Portfolio Assistant");
+    expect(roleDisplayName("portfolio_assistant")).toBe("Portfolio Coordinator");
     expect(roleDisplayName("bookkeeper")).toBe("Bookkeeping Coordinator");
     expect(roleDisplayName("leasing_specialist")).toBe("Leasing Specialist");
     expect(roleDisplayName("marketing_specialist")).toBe("Marketing Specialist");
@@ -51,9 +51,9 @@ describe("roleDisplayName (team_performance / default)", () => {
 // portfolio_manager renders the same name ("Portfolio Manager" / "PM") on
 // both, so it correctly has no override entry.
 describe("roleDisplayName (ceo_view overrides)", () => {
-  it("portfolio_assistant resolves to 'Assistant Property Manager' under ceo_view but 'Portfolio Assistant' under team_performance", () => {
-    expect(roleDisplayName("portfolio_assistant", "ceo_view")).toBe("Assistant Property Manager");
-    expect(roleDisplayName("portfolio_assistant", "team_performance")).toBe("Portfolio Assistant");
+  it("portfolio_assistant is 'Portfolio Coordinator' under both screens", () => {
+    expect(roleDisplayName("portfolio_assistant", "ceo_view")).toBe("Portfolio Coordinator");
+    expect(roleDisplayName("portfolio_assistant", "team_performance")).toBe("Portfolio Coordinator");
   });
 
   it("bookkeeper resolves to 'Bookkeeping Coordinator' under ceo_view and under team_performance", () => {
@@ -126,7 +126,7 @@ describe("knownRolesForDisplayGroup", () => {
     const namesByRole = Object.fromEntries(roles.map((r) => [r, roleDisplayName(r, "ceo_view")]));
     expect(namesByRole).toEqual({
       portfolio_manager: "Portfolio Manager",
-      portfolio_assistant: "Assistant Property Manager",
+      portfolio_assistant: "Portfolio Coordinator",
       bookkeeper: "Bookkeeping Coordinator",
     });
   });

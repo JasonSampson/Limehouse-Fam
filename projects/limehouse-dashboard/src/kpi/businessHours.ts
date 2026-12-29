@@ -192,3 +192,20 @@ export function businessHoursBetween(startIso: string, endIso: string): number {
 
   return totalMs / 36e5;
 }
+
+// Hours between two instants counting every hour of a business day (Eastern
+// Time) and none on weekends or federal holidays. Used where a time limit is
+// given in days-worth of hours ("within 48 hours") rather than office hours.
+export function businessDayHoursBetween(startIso: string, endIso: string): number {
+  const HOUR = 3_600_000;
+  const end = Date.parse(endIso);
+  let at = Date.parse(startIso);
+  let counted = 0;
+  while (at < end) {
+    // Step to the next whole hour: Eastern midnight always falls on one.
+    const next = Math.min(end, Math.floor(at / HOUR) * HOUR + HOUR);
+    if (isBusinessDay(nyDateOnly(new Date(at).toISOString()))) counted += next - at;
+    at = next;
+  }
+  return counted / HOUR;
+}

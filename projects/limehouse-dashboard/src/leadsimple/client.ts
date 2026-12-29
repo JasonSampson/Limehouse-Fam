@@ -181,7 +181,17 @@ const leadSimpleProcessSchema = z.object({
       status: z.string(),
     })
     .nullable(),
-  properties: z.array(z.object({ address: z.string().nullable() })).default([]),
+  // due_at and the unit's lease end are used to time renewal offers.
+  due_at: z.string().nullable().optional(),
+  properties: z
+    .array(
+      z.object({
+        address: z.string().nullable(),
+        // An unexpected shape here must not fail the whole pull.
+        unit: z.object({ lease_end_date: z.string().nullable().optional() }).nullable().optional().catch(null),
+      })
+    )
+    .default([]),
 });
 export type LeadSimpleProcess = z.infer<typeof leadSimpleProcessSchema>;
 
@@ -354,6 +364,12 @@ async function fetchTasksUpdatedSince(sinceEpochSeconds: number): Promise<LeadSi
     page++;
   }
   return all;
+}
+
+// Every task touched since a date (YYYY-MM-DD), for KPIs that filter them
+// their own way.
+export async function fetchTasks(sinceDate: string): Promise<LeadSimpleResult<LeadSimpleTask[]>> {
+  return withConnectionGuard(() => fetchTasksUpdatedSince(Math.floor(new Date(sinceDate).getTime() / 1000)));
 }
 
 function groupTasksByProcessId(tasks: LeadSimpleTask[], processTypeId: string): Map<string, LeadSimpleTask[]> {

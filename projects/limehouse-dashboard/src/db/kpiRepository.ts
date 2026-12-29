@@ -55,7 +55,7 @@ import { scoreRole, scoreBand, BAND_POINTS, type KpiInput, type KpiScoreResult, 
 // base map.
 const ROLE_DISPLAY_NAMES: Record<string, string> = {
   portfolio_manager: "Portfolio Manager",
-  portfolio_assistant: "Portfolio Assistant",
+  portfolio_assistant: "Portfolio Coordinator",
   bookkeeper: "Bookkeeping Coordinator",
   leasing_specialist: "Leasing Specialist",
   marketing_specialist: "Marketing Specialist",
@@ -64,7 +64,6 @@ const ROLE_DISPLAY_NAMES: Record<string, string> = {
 };
 
 const CEO_VIEW_ROLE_DISPLAY_NAME_OVERRIDES: Record<string, string> = {
-  portfolio_assistant: "Assistant Property Manager",
 };
 
 // CEO View only ever had PM / APM / BC role-category rollups per the
@@ -233,7 +232,13 @@ export function sheetFigure(
 
   if (def.entryMode === "monthly") {
     if (def.kpiName !== "Google Reviews Generated") return null;
-    const months = [...trackerReviewsByMonth(upload.data, roleDisplayName(def.role), from, to)]
+    const byMonth = trackerReviewsByMonth(upload.data, roleDisplayName(def.role), from, to);
+    const uploadedMonth = new Date(upload.uploadedAt).toISOString().slice(0, 7);
+    for (let month = Number(from.slice(5, 7)); month <= Number(to.slice(5, 7)); month += 1) {
+      const key = `${from.slice(0, 4)}-${String(month).padStart(2, "0")}`;
+      if (key < uploadedMonth && !byMonth.has(key)) byMonth.set(key, 0);
+    }
+    const months = [...byMonth]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, value]) => ({ month, value }));
     return months.length === 0 ? null : { ...base, months, value: months.reduce((sum, m) => sum + m.value, 0) };
@@ -298,7 +303,9 @@ export async function getScoredRoles(
   const definitions = await getKpiDefinitions(displayGroup, period);
   const snapshots = await getKpiSnapshots(period, displayGroup);
   const entries = await getLiveEntries(period);
-  const upload = definitions.some((d) => d.role === "business_development_manager") ? await getLatestTrackerUpload() : null;
+  // The tracker spreadsheet holds BDM figures and every role's Google reviews.
+  const usesTracker = definitions.some((d) => d.role === "business_development_manager" || d.kpiName === "Google Reviews Generated");
+  const upload = usesTracker ? await getLatestTrackerUpload() : null;
   const snapshotByDefId = new Map(snapshots.map((s) => [s.kpiDefinitionId, s]));
 
   type Extra = Pick<ScoredKpi, "definition" | "paySteps" | "entryMode" | "pulledValue" | "override" | "monthlyEntries" | "sheet">;

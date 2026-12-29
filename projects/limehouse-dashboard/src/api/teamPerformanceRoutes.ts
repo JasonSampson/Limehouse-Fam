@@ -19,6 +19,16 @@ import { loadOwnerLeads, loadPlanConversions, BDM_ROLE } from "../jobs/businessD
 import { loadInvoiceRows, loadPayoutRows, refreshPayoutKpi, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "../jobs/bookkeepingSync.js";
 import { getPayoutExcuses, savePayoutExcuse, removePayoutExcuse } from "../db/payoutExcuses.js";
 import { getChecks } from "../db/reconciliationChecks.js";
+import {
+  loadResponseRows,
+  loadProcessingRows,
+  loadRenewalRows,
+  loadTaskRows,
+  StillLoadingError,
+  recordsTakenAt,
+  COORDINATOR_ROLE,
+  COORDINATOR_2027,
+} from "../jobs/portfolioCoordinatorSync.js";
 import { newDoorRows } from "../kpi/businessDevelopment.js";
 import { periodToSnapshotLabel, resolvePeriod, quarterLabelToDateRange, periodEnumSchema, type PeriodKey } from "../kpi/period.js";
 import { logError } from "../lib/logger.js";
@@ -173,6 +183,7 @@ function periodForExplain(quarterParam: unknown): string {
 }
 
 const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
+  "Renewal Offer Timeliness": "Share of renewal offers sent at least 90 days before the lease ends.",
   "Invoice Processing Time": "Bills whose deadline (due date plus 7 days) fell in this quarter. Late ones are listed first; a bill still unpaid counts as late.",
   "Owner Disbursement Timeliness": "Owner Draw payouts, one per property. First round by the 12th (later if needed to allow 5 business days after the 5th), second by the 20th, never due on a weekend or holiday. Excused payouts are left out of the figure.",
   "Comebacks": "New owners who cancel, back out or are released within 60 days of signing, from the new business tracker.",
@@ -319,6 +330,43 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
           excuses: await getPayoutExcuses(from, to),
           canExcuse: (req as AuthedRequest).user!.permissions.includes(OVERRIDE_PERMISSION),
         });
+        return;
+      }
+    }
+    if (role === COORDINATOR_ROLE && periodForExplain(quarterParam) >= COORDINATOR_2027) {
+      const loaders = {
+        "Applicant Response Timeliness": {
+          columns: "coordinatorResponse",
+          load: loadResponseRows,
+          formula: "Applications received this quarter. Time to the first email, not counting weekends and holidays. Late ones are listed first.",
+        },
+        "Application Processing Time": {
+          columns: "coordinatorProcessing",
+          load: loadProcessingRows,
+          formula: "Average hours, for applications received this quarter, until the Approved or Denied task opened for the Portfolio Manager. Weekends and holidays don't count. One still waiting past 48 hours counts its hours so far. Applicant Unresponsive files are listed last and not counted.",
+        },
+        "Renewal Offer Timeliness": {
+          columns: "coordinatorRenewals",
+          load: loadRenewalRows,
+          formula: "Renewals whose offer was due this quarter (lease end less 90 days). Left out: ones closed as not renewing before the offer was due, and Owner/Tenant Non-Renewals, which carry no date.",
+        },
+        "Task Completion Rate": {
+          columns: "coordinatorTasks",
+          load: loadTaskRows,
+          formula: "LeadSimple tasks due this quarter. On time means completed on or before the due date; an overdue open task counts as late.",
+        },
+      } as const;
+      const found = loaders[kpiName as keyof typeof loaders];
+      if (found) {
+        const through = kpiName === "Renewal Offer Timeliness" ? fullQuarter.to : to;
+        try {
+          const rows = found.load(from, through);
+          const asOf = new Date(recordsTakenAt()!).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" });
+          res.json({ kpiName, formula: `${found.formula} Records as of ${asOf} Eastern.`, columns: found.columns, rows });
+        } catch (err) {
+          if (!(err instanceof StillLoadingError)) throw err;
+          res.status(503).json({ error: err.message });
+        }
         return;
       }
     }

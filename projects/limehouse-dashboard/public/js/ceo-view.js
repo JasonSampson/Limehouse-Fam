@@ -10,10 +10,10 @@
 // 2) Performance by Role — PM / APM / BC rollup cards fed by the same
 //    scoring engine as Team Performance, via /api/ceo-view/roles.
 
-const CEO_ROLE_ORDER = ["Portfolio Manager", "Assistant Property Manager", "Bookkeeping Coordinator"];
+const CEO_ROLE_ORDER = ["Portfolio Manager", "Portfolio Coordinator", "Bookkeeping Coordinator"];
 const CEO_ROLE_ABBREV = {
   "Portfolio Manager": "PM",
-  "Assistant Property Manager": "APM",
+  "Portfolio Coordinator": "PC",
   "Bookkeeping Coordinator": "BC",
 };
 

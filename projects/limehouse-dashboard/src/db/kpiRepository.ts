@@ -59,7 +59,7 @@ const ROLE_DISPLAY_NAMES: Record<string, string> = {
   bookkeeper: "Bookkeeping Coordinator",
   leasing_specialist: "Portfolio Associate",
   marketing_specialist: "Marketing Specialist",
-  administrative_assistant: "Administrative Assistant",
+  administrative_assistant: "Portfolio Support Specialist",
   business_development_manager: "Business Development Manager",
 };
 

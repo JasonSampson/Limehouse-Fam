@@ -43,3 +43,7 @@ From 2027 the `team_performance_portfolio_assistant` key controls the
 Likewise, `team_performance_leasing_specialist` controls the **Portfolio
 Associate** tab; its label should read "Team Performance role: Portfolio
 Associate".
+
+And `team_performance_administrative_assistant` controls the **Portfolio
+Support Specialist** tab; its label should read "Team Performance role:
+Portfolio Support Specialist".

@@ -64,6 +64,7 @@ import { syncBusinessDevelopmentKpis, BDM_ROLE } from "./businessDevelopmentSync
 import { syncBookkeepingKpis, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "./bookkeepingSync.js";
 import { syncPortfolioCoordinatorKpis, COORDINATOR_ROLE, COORDINATOR_2027 } from "./portfolioCoordinatorSync.js";
 import { syncPortfolioAssociateKpis, ASSOCIATE_ROLE } from "./portfolioAssociateSync.js";
+import { syncPortfolioSupportKpis, SUPPORT_ROLE, SUPPORT_2027 } from "./portfolioSupportSync.js";
 import { fetchGoogleReviewSummary } from "../google/placesClient.js";
 import { upsertTodaySnapshot } from "../db/googleReviewSnapshots.js";
 
@@ -438,6 +439,19 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
       }
     }
 
+    // Portfolio Support Specialist, from 2027-Q1.
+    if (isLeadSimpleConnected()) {
+      for (const quarter of quartersToRefresh(now)) {
+        try {
+          if ((await getKpiDefinitionIdsByName(SUPPORT_ROLE, "Overdue Tasks at Month-End", quarter.period)).length > 0) {
+            await syncPortfolioSupportKpis(writeSnapshotForEveryDisplayGroup, quarter.period, quarter.from, quarter.to, quarter.asOf);
+          }
+        } catch (err) {
+          logError("Portfolio Support Specialist KPI sync failed", { period: quarter.period, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+    }
+
     // Portfolio Manager
     const [allUnits, activeLeases, excludedPropertyIds] = await Promise.all([
       fetchActiveManagedUnits(),
@@ -617,48 +631,52 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
         );
       }
 
-      // Administrative Assistant — ADDED 2026-07-27, per Jason directly.
-      // On-time rule is vendor-confirmed exactly; population is a
-      // disclosed approximation -- see summarizeTaskCompletionRate's own
-      // comment in src/leadsimple/client.ts for the full story.
-      const taskCompletionResult = await fetchTaskCompletionTasks(periodStart);
-      if (taskCompletionResult.connected && taskCompletionResult.data) {
-        const taskCompletion = summarizeTaskCompletionRate(taskCompletionResult.data, periodStart, asOfDate);
-        taskCompletionRatePercent = taskCompletion.ratePercent;
-        await writeSnapshotForEveryDisplayGroup(
-          "administrative_assistant", "Task Completion Rate", period, periodStart, periodEnd,
-          taskCompletion.ratePercent !== null, taskCompletion.ratePercent, 95, true, "lead_simple"
-        );
-      }
+      // The Administrative Assistant ends with 2026. The role that replaced it
+      // has a "Task Completion Rate" of its own, which these must not overwrite.
+      if (period < SUPPORT_2027) {
+        // Administrative Assistant — ADDED 2026-07-27, per Jason directly.
+        // On-time rule is vendor-confirmed exactly; population is a
+        // disclosed approximation -- see summarizeTaskCompletionRate's own
+        // comment in src/leadsimple/client.ts for the full story.
+        const taskCompletionResult = await fetchTaskCompletionTasks(periodStart);
+        if (taskCompletionResult.connected && taskCompletionResult.data) {
+          const taskCompletion = summarizeTaskCompletionRate(taskCompletionResult.data, periodStart, asOfDate);
+          taskCompletionRatePercent = taskCompletion.ratePercent;
+          await writeSnapshotForEveryDisplayGroup(
+            "administrative_assistant", "Task Completion Rate", period, periodStart, periodEnd,
+            taskCompletion.ratePercent !== null, taskCompletion.ratePercent, 95, true, "lead_simple"
+          );
+        }
 
-      // Administrative Assistant — ADDED 2026-07-27, per Jason directly.
-      // Compliance rule is vendor-confirmed exactly; process-type scope is
-      // a disclosed approximation -- see summarizeWorkflowCompliance's own
-      // comment in src/leadsimple/client.ts for the full story.
-      const workflowDataResult = await fetchWorkflowComplianceData(periodStart);
-      if (workflowDataResult.connected && workflowDataResult.data) {
-        const workflowCompliance = summarizeWorkflowCompliance(workflowDataResult.data, periodStart, asOfDate);
-        workflowCompliancePercent = workflowCompliance.ratePercent;
-        await writeSnapshotForEveryDisplayGroup(
-          "administrative_assistant", "Workflow Compliance", period, periodStart, periodEnd,
-          workflowCompliance.ratePercent !== null, workflowCompliance.ratePercent, 100, true, "lead_simple"
-        );
-      }
+        // Administrative Assistant — ADDED 2026-07-27, per Jason directly.
+        // Compliance rule is vendor-confirmed exactly; process-type scope is
+        // a disclosed approximation -- see summarizeWorkflowCompliance's own
+        // comment in src/leadsimple/client.ts for the full story.
+        const workflowDataResult = await fetchWorkflowComplianceData(periodStart);
+        if (workflowDataResult.connected && workflowDataResult.data) {
+          const workflowCompliance = summarizeWorkflowCompliance(workflowDataResult.data, periodStart, asOfDate);
+          workflowCompliancePercent = workflowCompliance.ratePercent;
+          await writeSnapshotForEveryDisplayGroup(
+            "administrative_assistant", "Workflow Compliance", period, periodStart, periodEnd,
+            workflowCompliance.ratePercent !== null, workflowCompliance.ratePercent, 100, true, "lead_simple"
+          );
+        }
 
-      // Administrative Assistant — ADDED 2026-07-27, per Jason directly.
-      // Formula is vendor-confirmed exactly (due_at to completed_at,
-      // business hours) -- see summarizeLeasingResponseTime's own comment
-      // in src/leadsimple/client.ts for the full story, including why the
-      // snapshot's own sourceSystem stays "lead_simple" even though the
-      // KPI DEFINITION carries both an RE and LS badge.
-      const leasingResponseResult = await fetchLeasingResponseTasks(periodStart);
-      if (leasingResponseResult.connected && leasingResponseResult.data) {
-        const leasingResponseTime = summarizeLeasingResponseTime(leasingResponseResult.data, periodStart, asOfDate);
-        leasingResponseTimeHours = leasingResponseTime.averageHours;
-        await writeSnapshotForEveryDisplayGroup(
-          "administrative_assistant", "Leasing Response Time", period, periodStart, periodEnd,
-          leasingResponseTime.averageHours !== null, leasingResponseTime.averageHours, 24, false, "lead_simple"
-        );
+        // Administrative Assistant — ADDED 2026-07-27, per Jason directly.
+        // Formula is vendor-confirmed exactly (due_at to completed_at,
+        // business hours) -- see summarizeLeasingResponseTime's own comment
+        // in src/leadsimple/client.ts for the full story, including why the
+        // snapshot's own sourceSystem stays "lead_simple" even though the
+        // KPI DEFINITION carries both an RE and LS badge.
+        const leasingResponseResult = await fetchLeasingResponseTasks(periodStart);
+        if (leasingResponseResult.connected && leasingResponseResult.data) {
+          const leasingResponseTime = summarizeLeasingResponseTime(leasingResponseResult.data, periodStart, asOfDate);
+          leasingResponseTimeHours = leasingResponseTime.averageHours;
+          await writeSnapshotForEveryDisplayGroup(
+            "administrative_assistant", "Leasing Response Time", period, periodStart, periodEnd,
+            leasingResponseTime.averageHours !== null, leasingResponseTime.averageHours, 24, false, "lead_simple"
+          );
+        }
       }
     }
 

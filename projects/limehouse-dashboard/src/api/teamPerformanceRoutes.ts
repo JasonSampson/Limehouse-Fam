@@ -27,6 +27,7 @@ import {
   ASSOCIATE_ROLE,
   ASSOCIATE_2027,
 } from "../jobs/portfolioAssociateSync.js";
+import { loadSupportTaskRows, loadOverdueRows, SUPPORT_ROLE, SUPPORT_2027 } from "../jobs/portfolioSupportSync.js";
 import { getPayoutExcuses, savePayoutExcuse, removePayoutExcuse } from "../db/payoutExcuses.js";
 import { getChecks } from "../db/reconciliationChecks.js";
 import {
@@ -197,6 +198,7 @@ const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
   "Inquiry Response": "Inquiries that arrived this quarter from someone who wrote or called.",
   "New-Management & Move-In Inspections": "Move-in and property onboarding inspection tasks due this quarter.",
   "Resident Inspect Orders": "Resident Inspect tasks due this quarter.",
+  "Overdue Tasks at Month-End": "Tasks still open and overdue at the end of each month's last business day.",
   "Renewal Offer Timeliness": "Share of renewal offers sent at least 90 days before the lease ends.",
   "Invoice Processing Time": "Bills whose deadline (due date plus 7 days) fell in this quarter. Late ones are listed first; a bill still unpaid counts as late.",
   "Owner Disbursement Timeliness": "Owner Draw payouts, one per property. First round by the 12th (later if needed to allow 5 business days after the 5th), second by the 20th, never due on a weekend or holiday. Excused payouts are left out of the figure.",
@@ -430,6 +432,36 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
       } catch (err) {
         if (!(err instanceof StillLoadingError)) throw err;
         res.status(503).json({ error: err.message });
+        return;
+      }
+    }
+    if (role === SUPPORT_ROLE && periodForExplain(quarterParam) >= SUPPORT_2027) {
+      if (kpiName === "Task Completion Rate" || kpiName === "Overdue Tasks at Month-End") {
+        try {
+          let found: { formula: string; columns: string; rows: unknown[] };
+          if (kpiName === "Task Completion Rate") {
+            found = {
+              formula: "The specialist's LeadSimple tasks due this quarter. On time means completed on or before the due date; an overdue open task counts as late.",
+              columns: "coordinatorTasks",
+              rows: loadSupportTaskRows(from, to),
+            };
+          } else {
+            const { monthEnds, rows } = await loadOverdueRows(from, to);
+            const checked = monthEnds.map((d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" }));
+            found = {
+              formula: monthEnds.length === 0
+                ? "No month in this quarter has closed and been saved yet."
+                : `Tasks due from January 1, 2027 and before the month's last business day, not done by the end of it. Month-ends counted: ${checked.join(", ")}.`,
+              columns: "supportOverdue",
+              rows,
+            };
+          }
+          const asOf = new Date(tasksReadAt()!).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" });
+          res.json({ kpiName, ...found, formula: `${found.formula} Records as of ${asOf} Eastern.` });
+        } catch (err) {
+          if (!(err instanceof StillLoadingError)) throw err;
+          res.status(503).json({ error: err.message });
+        }
         return;
       }
     }

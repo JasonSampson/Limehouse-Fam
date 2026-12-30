@@ -135,13 +135,22 @@ export async function loadInquiryRows(from: string, to: string): Promise<{ rows:
   return { rows, notRead: list.length - stored.size };
 }
 
-function timings(tasks: LeadSimpleTask[], include: (t: LeadSimpleTask) => boolean): TaskTiming[] {
+export const taskLabel = (t: LeadSimpleTask) => ({
+  description: (t.description ?? t.kind).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+  processName: t.process?.name ?? "standalone",
+});
+
+export function timings(
+  tasks: LeadSimpleTask[],
+  include: (t: LeadSimpleTask) => boolean
+): Array<TaskTiming & { id: string; createdDate: string }> {
   return tasks
     // Skipped tasks and emails LeadSimple sends by itself are never counted.
     .filter((t) => t.due_at !== null && !t.skipped && !t.auto_send && include(t))
     .map((t) => ({
-      description: (t.description ?? t.kind).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
-      processName: t.process?.name ?? "standalone",
+      ...taskLabel(t),
+      id: t.id,
+      createdDate: nyDateOnly(t.created_at),
       dueDate: nyDateOnly(t.due_at!),
       completedDate: t.completed_at ? nyDateOnly(t.completed_at) : null,
     }));

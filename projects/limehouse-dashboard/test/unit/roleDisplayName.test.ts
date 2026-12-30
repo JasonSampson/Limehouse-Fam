@@ -16,7 +16,7 @@ describe("roleDisplayName (team_performance / default)", () => {
     expect(roleDisplayName("bookkeeper")).toBe("Bookkeeping Coordinator");
     expect(roleDisplayName("leasing_specialist")).toBe("Portfolio Associate");
     expect(roleDisplayName("marketing_specialist")).toBe("Marketing Specialist");
-    expect(roleDisplayName("administrative_assistant")).toBe("Administrative Assistant");
+    expect(roleDisplayName("administrative_assistant")).toBe("Portfolio Support Specialist");
   });
 
   it("resolves Marketing Specialist's display name even though it has zero KPI definition rows in the DB", () => {

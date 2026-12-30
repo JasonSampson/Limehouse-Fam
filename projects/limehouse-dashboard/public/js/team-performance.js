@@ -8,7 +8,7 @@ const ROLE_TAB_ORDER = [
   "Bookkeeping Coordinator",
   "Portfolio Associate",
   "Marketing Specialist",
-  "Administrative Assistant",
+  "Portfolio Support Specialist",
   "Business Development Manager",
 ];
 
@@ -504,6 +504,33 @@ function isNoBonusRole(role) {
 // Everything that moves each figure, shown on the KPI itself. These describe
 // src/kpi/portfolioCoordinator.ts: change the two together.
 const KPI_AFFECTS = {
+  "Portfolio Support Specialist": {
+    "Task Completion Rate": [
+      "Every LeadSimple task assigned to the specialist, except emails LeadSimple sends by itself.",
+      "On time means ticked on or before the due date. A task counts once its due date arrives.",
+      "Overdue and still open is late.",
+      "Urgent, high-priority and routine response times (2, 24 and 48 hours) can't be checked: LeadSimple has no priority on tasks.",
+      "Skipped tasks and tasks with no due date aren't counted.",
+      "The due date LeadSimple shows now is the one used, so moving it changes the result.",
+    ],
+    "Overdue Tasks at Month-End": [
+      "Tasks due before the month's last business day and not ticked by the end of it.",
+      "Saved at the first refresh after that day, and not changed afterwards. Until then, a task reassigned, skipped or moved later drops off.",
+      "Counts whoever the task is assigned to when the month is saved.",
+      "A task due on the last business day itself isn't overdue yet.",
+      "The three month-ends are added together. A task still open at two of them counts twice.",
+      "Only tasks due on or after January 1, 2027 count. One nobody has changed in about nine months may be missed.",
+      "Skipped tasks, tasks with no due date and LeadSimple's own emails aren't counted.",
+      "Shows nothing until the first month has closed.",
+    ],
+    "Google Reviews Generated": [
+      "Rows on the tracker's Google Reviews tab with \"Portfolio Support Specialist\" as the role, counted by review date.",
+      "Updates when the tracker is uploaded on the Business Development Manager tab.",
+      "A finished month with none listed counts as 0.",
+      "A number typed here for a month replaces the tracker's number for that month.",
+      "Judged on the quarter's total.",
+    ],
+  },
   "Portfolio Coordinator": {
     "Applicant Response Timeliness": [
       "The clock starts when the application arrives in LeadSimple and stops at the first email ticked done on the file, whoever sends it.",
@@ -890,6 +917,18 @@ Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
     { label: "Due", render: (r) => formatMMDDYYYY(r.dueDate) },
     { label: "Done", render: (r) => (r.completedDate ? formatMMDDYYYY(r.completedDate) : "not yet") },
     { label: "On time", render: (r) => (r.onTime ? "yes" : "no") },
+  ],
+});
+
+// Portfolio Support Specialist: tasks overdue when a month closed. Its other
+// task list uses coordinatorTasks.
+Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
+  supportOverdue: [
+    { label: "Month-end", render: (r) => formatMMDDYYYY(r.monthEnd) },
+    { label: "Task", key: "description" },
+    { label: "Process", key: "processName" },
+    { label: "Due", render: (r) => formatMMDDYYYY(r.dueDate) },
+    { label: "Done", render: (r) => (r.completedDate ? formatMMDDYYYY(r.completedDate) : "not yet") },
   ],
 });
 

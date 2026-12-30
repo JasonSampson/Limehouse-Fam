@@ -17,6 +17,16 @@ import { parseTracker, trackerQuarter } from "../kpi/tracker.js";
 import { getLatestTrackerUpload, saveTrackerUpload } from "../db/trackerUploads.js";
 import { loadOwnerLeads, loadPlanConversions, BDM_ROLE } from "../jobs/businessDevelopmentSync.js";
 import { loadInvoiceRows, loadPayoutRows, refreshPayoutKpi, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "../jobs/bookkeepingSync.js";
+import {
+  loadShowingRows,
+  loadInquiryRows,
+  loadInspectionRows,
+  loadResidentOrderRows,
+  loadAssociateTaskRows,
+  tasksReadAt,
+  ASSOCIATE_ROLE,
+  ASSOCIATE_2027,
+} from "../jobs/portfolioAssociateSync.js";
 import { getPayoutExcuses, savePayoutExcuse, removePayoutExcuse } from "../db/payoutExcuses.js";
 import { getChecks } from "../db/reconciliationChecks.js";
 import {
@@ -183,6 +193,10 @@ function periodForExplain(quarterParam: unknown): string {
 }
 
 const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
+  "Showings Completed as Scheduled": "Accompanied showings scheduled this quarter under the associate's name. Completed ones against ones they cancelled.",
+  "Inquiry Response": "Inquiries that arrived this quarter from someone who wrote or called.",
+  "New-Management & Move-In Inspections": "Move-in and property onboarding inspection tasks due this quarter.",
+  "Resident Inspect Orders": "Resident Inspect tasks due this quarter.",
   "Renewal Offer Timeliness": "Share of renewal offers sent at least 90 days before the lease ends.",
   "Invoice Processing Time": "Bills whose deadline (due date plus 7 days) fell in this quarter. Late ones are listed first; a bill still unpaid counts as late.",
   "Owner Disbursement Timeliness": "Owner Draw payouts, one per property. First round by the 12th (later if needed to allow 5 business days after the 5th), second by the 20th, never due on a weekend or holiday. Excused payouts are left out of the figure.",
@@ -367,6 +381,55 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
           if (!(err instanceof StillLoadingError)) throw err;
           res.status(503).json({ error: err.message });
         }
+        return;
+      }
+    }
+    if (role === ASSOCIATE_ROLE && periodForExplain(quarterParam) >= ASSOCIATE_2027) {
+      try {
+        if (kpiName === "Showings Completed as Scheduled") {
+          res.json({
+            kpiName,
+            formula: "Accompanied showings scheduled this quarter under the associate's name; one property at one time is one showing. The figure is completed ÷ (completed + cancelled by the associate). The rest are listed last and not counted.",
+            columns: "associateShowings",
+            rows: await loadShowingRows(from, to),
+          });
+          return;
+        }
+        if (kpiName === "Inquiry Response") {
+          const { rows, notRead } = await loadInquiryRows(from, to);
+          res.json({
+            kpiName,
+            formula: "Inquiries that arrived this quarter from someone who wrote or called. On time means a person replied by the end of the next business day. Late ones are listed first." +
+              (notRead > 0 ? ` ${notRead} inquiries haven't been read from RentEngine yet.` : ""),
+            columns: "associateInquiries",
+            rows,
+          });
+          return;
+        }
+        const loaders = {
+          "New-Management & Move-In Inspections": {
+            load: loadInspectionRows,
+            formula: "Inspection tasks in the Move In Process and Property Onboarding due this quarter. On time means ticked on or before the due date.",
+          },
+          "Resident Inspect Orders": {
+            load: loadResidentOrderRows,
+            formula: "Tasks naming Resident Inspect due this quarter. On time means ticked on or before the due date.",
+          },
+          "Task Completion Rate": {
+            load: loadAssociateTaskRows,
+            formula: "The associate's LeadSimple tasks due this quarter. On time means completed on or before the due date; an overdue open task counts as late.",
+          },
+        } as const;
+        const found = loaders[kpiName as keyof typeof loaders];
+        if (found) {
+          const rows = found.load(from, to);
+          const asOf = new Date(tasksReadAt()!).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" });
+          res.json({ kpiName, formula: `${found.formula} Records as of ${asOf} Eastern.`, columns: "coordinatorTasks", rows });
+          return;
+        }
+      } catch (err) {
+        if (!(err instanceof StillLoadingError)) throw err;
+        res.status(503).json({ error: err.message });
         return;
       }
     }

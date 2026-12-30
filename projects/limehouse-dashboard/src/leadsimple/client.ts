@@ -326,6 +326,8 @@ const leadSimpleTaskSchema = z.object({
   description: z.string().nullable(),
   kind: z.string(),
   skipped: z.boolean(),
+  // An email LeadSimple sends by itself.
+  auto_send: z.boolean().nullable().optional(),
   created_at: z.string(),
   due_at: z.string().nullable(),
   completed_at: z.string().nullable(),

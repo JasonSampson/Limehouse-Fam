@@ -6,7 +6,7 @@ const ROLE_TAB_ORDER = [
   "Portfolio Manager",
   "Portfolio Coordinator",
   "Bookkeeping Coordinator",
-  "Leasing Specialist",
+  "Portfolio Associate",
   "Marketing Specialist",
   "Administrative Assistant",
   "Business Development Manager",
@@ -543,6 +543,57 @@ const KPI_AFFECTS = {
       "Judged on the quarter's total.",
     ],
   },
+  "Portfolio Associate": {
+    "Showings Completed as Scheduled": [
+      "Accompanied showings in RentEngine under the associate's name, by the date scheduled. Self-guided ones aren't counted.",
+      "A showing the associate cancels counts against it, whatever the reason.",
+      "One property at one time is one showing, however many renters are booked. A different time the same day is another showing.",
+      "It counts as completed if any of those renters was shown, otherwise against if the associate cancelled any of them.",
+      "Not counted: a renter cancelling or not turning up, or someone else cancelling.",
+      "The name RentEngine records as having cancelled is the one judged.",
+      "A past showing RentEngine still shows as scheduled isn't counted.",
+    ],
+    "Inquiry Response": [
+      "Counts inquiries from someone who wrote or called. One with no message or call from the renter isn't counted.",
+      "The reply is due by the end of the next business day. Weekends and federal holidays don't count.",
+      "A reply is a message a team member types in RentEngine, a call made from RentEngine (even if the renter doesn't pick up), or a renter's call that a person answers. A voicemail isn't an answer.",
+      "Blocklisted contacts aren't counted.",
+      "RentEngine's automatic replies don't count.",
+      "Replies from the office phone, a cell phone or Outlook don't show.",
+      "Only the first message or call on each inquiry is timed. A renter who first writes more than two weeks after inquiring isn't counted.",
+    ],
+    "New-Management & Move-In Inspections": [
+      "Move In Process tasks with \"Move In Inspection\" in the name, and Property Onboarding tasks with \"inspection\" in the name.",
+      "A new-management inspection applies only when taking over a property with a tenant already in place.",
+      "On time means ticked on or before the task's due date, so the due date should be the inspection date.",
+      "An inspection with no task in those processes isn't counted. A task typed in outside them isn't either.",
+      "Counts these tasks whoever they're assigned to.",
+      "Skipped tasks aren't counted. Renaming the tasks would stop this working.",
+    ],
+    "Resident Inspect Orders": [
+      "Tasks with \"Resident Inspect\" in the name, except report follow-ups.",
+      "Ticking the task means the inspection was ordered. On time means ticked on or before its due date.",
+      "An inspection with no LeadSimple task isn't counted.",
+      "Counts these tasks whoever they're assigned to.",
+      "Skipped tasks and tasks with no due date aren't counted.",
+      "The due date LeadSimple shows now is the one used, so moving it changes the result.",
+    ],
+    "Task Completion Rate": [
+      "Every LeadSimple task assigned to the associate, except emails LeadSimple sends by itself.",
+      "On time means ticked on or before the due date. A task counts once its due date arrives.",
+      "Overdue and still open is late.",
+      "Urgent and high-priority response times can't be checked: LeadSimple has no priority on tasks.",
+      "Skipped tasks and tasks with no due date aren't counted.",
+      "The due date LeadSimple shows now is the one used, so moving it changes the result.",
+    ],
+    "Google Reviews Generated": [
+      "Rows on the tracker's Google Reviews tab with \"Portfolio Associate\" as the role, counted by review date.",
+      "Updates when the tracker is uploaded on the Business Development Manager tab.",
+      "A finished month with none listed counts as 0.",
+      "A number typed here for a month replaces the tracker's number for that month.",
+      "Judged on the quarter's total.",
+    ],
+  },
 };
 
 function renderKpiAffects(kpiName) {
@@ -838,6 +889,26 @@ Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
     { label: "Process", key: "processName" },
     { label: "Due", render: (r) => formatMMDDYYYY(r.dueDate) },
     { label: "Done", render: (r) => (r.completedDate ? formatMMDDYYYY(r.completedDate) : "not yet") },
+    { label: "On time", render: (r) => (r.onTime ? "yes" : "no") },
+  ],
+});
+
+// Portfolio Associate records. Its task lists use coordinatorTasks.
+Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
+  associateShowings: [
+    { label: "Property", key: "address" },
+    { label: "Scheduled", render: (r) => new Date(r.scheduledFor).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) },
+    { label: "Renters", key: "renters" },
+    { label: "Outcome", key: "outcome" },
+    { label: "Reason", key: "reason" },
+    { label: "Counts", render: (r) => (r.excluded ? "not counted" : r.onTime ? "completed" : "against") },
+  ],
+  associateInquiries: [
+    { label: "Name", key: "name" },
+    { label: "Source", key: "source" },
+    { label: "Wrote or called", render: (r) => formatShortMonthDayYear(r.contactedAt) },
+    { label: "Replied", render: (r) => (r.repliedAt ? formatShortMonthDayYear(r.repliedAt) : "no reply") },
+    { label: "Due", render: (r) => formatMMDDYYYY(r.replyBy) },
     { label: "On time", render: (r) => (r.onTime ? "yes" : "no") },
   ],
 });

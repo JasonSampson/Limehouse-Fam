@@ -14,7 +14,7 @@ describe("roleDisplayName (team_performance / default)", () => {
     expect(roleDisplayName("portfolio_manager")).toBe("Portfolio Manager");
     expect(roleDisplayName("portfolio_assistant")).toBe("Portfolio Coordinator");
     expect(roleDisplayName("bookkeeper")).toBe("Bookkeeping Coordinator");
-    expect(roleDisplayName("leasing_specialist")).toBe("Leasing Specialist");
+    expect(roleDisplayName("leasing_specialist")).toBe("Portfolio Associate");
     expect(roleDisplayName("marketing_specialist")).toBe("Marketing Specialist");
     expect(roleDisplayName("administrative_assistant")).toBe("Administrative Assistant");
   });
@@ -71,7 +71,7 @@ describe("roleDisplayName (ceo_view overrides)", () => {
     // in CEO_VIEW_ROLES at all — see knownRolesForDisplayGroup tests below
     // — but roleDisplayName() itself should still degrade gracefully rather
     // than throwing if ever called directly for this combination).
-    expect(roleDisplayName("leasing_specialist", "ceo_view")).toBe("Leasing Specialist");
+    expect(roleDisplayName("leasing_specialist", "ceo_view")).toBe("Portfolio Associate");
   });
 });
 

@@ -31,8 +31,9 @@ import { logError } from "../lib/logger.js";
 export const COORDINATOR_ROLE = "portfolio_assistant";
 export const COORDINATOR_2027 = "2027-Q1";
 
-// Far enough back to include renewal offers sent well ahead of the quarter.
-const LOOK_BACK_DAYS = 150;
+// Far enough back for tasks created long before they fall due: a move-in
+// creates its Resident Inspect order up to eight months ahead.
+const LOOK_BACK_DAYS = 270;
 const CACHE_MS = 6 * 60 * 60 * 1000;
 // Two quarters refreshed back to back share one pull.
 const REUSE_MS = 30 * 60 * 1000;
@@ -40,6 +41,7 @@ const REUSE_MS = 30 * 60 * 1000;
 interface Data {
   from: string;
   takenAt: string;
+  loadedAt: number; // when the pull finished
   applications: LeadSimpleProcess[];
   renewals: LeadSimpleProcess[];
   tasks: LeadSimpleTask[];
@@ -77,7 +79,7 @@ function pull(requested: string): Promise<Data> {
     const applications = required(await fetchApplicationProcesses());
     const renewals = required(await fetchLeaseRenewalProcesses());
     const tasks = required(await fetchTasks(since));
-    current = { from, takenAt, applications, renewals, tasks };
+    current = { from, takenAt, loadedAt: Date.now(), applications, renewals, tasks };
     lastFailure = null;
     return current;
   })();
@@ -113,6 +115,11 @@ function loaded(from: string): Data {
   }
   return current!;
 }
+
+// The Portfolio Associate reads the same pull rather than making a second one.
+export const leadSimpleDataNow = (from: string): Data => loaded(from);
+export const leadSimpleData = async (periodStart: string): Promise<Data> =>
+  covers(current, periodStart) && Date.now() - current!.loadedAt < REUSE_MS ? current! : pull(periodStart);
 
 function tasksByProcess(tasks: LeadSimpleTask[], processTypeId: string): Map<string, LeadSimpleTask[]> {
   const map = new Map<string, LeadSimpleTask[]>();
@@ -231,7 +238,7 @@ export async function syncPortfolioCoordinatorKpis(
   periodEnd: string,
   asOfDate: string
 ): Promise<void> {
-  const data = covers(current, periodStart) && age(current!) < REUSE_MS ? current! : await pull(periodStart);
+  const data = await leadSimpleData(periodStart);
   const save = async (kpiName: string, target: number, higherIsBetter: boolean, figure: () => number | null) => {
     try {
       const value = figure();

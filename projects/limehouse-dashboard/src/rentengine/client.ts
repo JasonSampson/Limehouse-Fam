@@ -316,6 +316,9 @@ const callSchema = z.object({
   prospect_id: z.number().optional(),
   direction: z.string().nullable().optional(),
   created_at: z.string().optional(),
+  call_status: z.string().nullable().optional(),
+  ai_conversation_id: z.union([z.string(), z.number()]).nullable().optional(),
+  recordings: z.unknown().optional(), // present on voicemails
 });
 export type RentEngineCall = z.infer<typeof callSchema>;
 
@@ -324,6 +327,7 @@ const messageSchema = z.object({
   prospect_id: z.number().optional(),
   direction: z.string().nullable().optional(),
   created_at: z.string().optional(),
+  sender_user_id: z.union([z.string(), z.number()]).nullable().optional(),
 });
 export type RentEngineMessage = z.infer<typeof messageSchema>;
 
@@ -334,20 +338,34 @@ export type RentEngineMessage = z.infer<typeof messageSchema>;
 // over two hours per full pass). This is only meant to be called from the
 // scheduled background sync (src/rentengine/callActivitySync.ts), never
 // directly from an API route.
+// 100 a page, newest first: the oldest ones are on the last page.
+async function fetchAllForProspect<T extends z.ZodTypeAny>(
+  path: "/calls" | "/messages",
+  prospectId: number,
+  accountId: string,
+  itemSchema: T
+): Promise<Array<z.infer<T>>> {
+  const rows: Array<z.infer<T>> = [];
+  let pageNumber = 0;
+  for (let i = 0; i < 20; i++) {
+    const result = await rentEngineGet(
+      `${path}?prospect_id=${prospectId}&account_ids=${encodeURIComponent(accountId)}` +
+        (pageNumber > 0 ? `&page_number=${pageNumber}` : ""),
+      callOrMessageEnvelopeSchema(itemSchema)
+    );
+    rows.push(...result.data);
+    if (!result.page.has_more) break;
+    pageNumber = result.page.next_page_number ?? pageNumber + 1;
+  }
+  return rows;
+}
+
 export async function fetchCallsForProspect(prospectId: number, accountId: string): Promise<RentEngineCall[]> {
-  const result = await rentEngineGet(
-    `/calls?prospect_id=${prospectId}&account_ids=${encodeURIComponent(accountId)}`,
-    callOrMessageEnvelopeSchema(callSchema)
-  );
-  return result.data;
+  return fetchAllForProspect("/calls", prospectId, accountId, callSchema);
 }
 
 export async function fetchMessagesForProspect(prospectId: number, accountId: string): Promise<RentEngineMessage[]> {
-  const result = await rentEngineGet(
-    `/messages?prospect_id=${prospectId}&account_ids=${encodeURIComponent(accountId)}`,
-    callOrMessageEnvelopeSchema(messageSchema)
-  );
-  return result.data;
+  return fetchAllForProspect("/messages", prospectId, accountId, messageSchema);
 }
 
 // Generic wrapper: every RentEngine fetch function returns this shape so
@@ -1038,6 +1056,8 @@ const showingReportRowSchema = z.object({
   showing_agent: z.string().nullable(),
   cancellation_reason: z.string().nullable(),
   prospect_type: z.string().nullable(),
+  showing_method: z.string().nullable().optional(),
+  canceled_by: z.string().nullable().optional(),
 });
 export type RentEngineShowingReportRow = z.infer<typeof showingReportRowSchema>;
 
@@ -1107,6 +1127,17 @@ export async function fetchShowingsReport(
       return loggedDate >= fromDateOnly && loggedDate <= toDateOnly;
     }),
   };
+}
+
+// The same report kept by when each showing was scheduled (what the endpoint
+// itself filters on), for judging whether scheduled showings happened.
+export async function fetchShowingsByScheduledDate(
+  fromDate: string,
+  toDate: string
+): Promise<RentEngineResult<RentEngineShowingReportRow[]>> {
+  return withConnectionGuard(() =>
+    fetchPagedReport("/reporting/showings", fromDate, toDate, reportingEnvelopeSchema(showingReportRowSchema))
+  );
 }
 
 // Shared pager for the account_ids/start/end/32-day-span-limit report

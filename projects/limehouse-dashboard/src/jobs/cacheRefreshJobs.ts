@@ -63,6 +63,7 @@ import { getKpiDefinitionIdsByName, upsertKpiSnapshot } from "../db/kpiRepositor
 import { syncBusinessDevelopmentKpis, BDM_ROLE } from "./businessDevelopmentSync.js";
 import { syncBookkeepingKpis, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "./bookkeepingSync.js";
 import { syncPortfolioCoordinatorKpis, COORDINATOR_ROLE, COORDINATOR_2027 } from "./portfolioCoordinatorSync.js";
+import { syncPortfolioAssociateKpis, ASSOCIATE_ROLE } from "./portfolioAssociateSync.js";
 import { fetchGoogleReviewSummary } from "../google/placesClient.js";
 import { upsertTodaySnapshot } from "../db/googleReviewSnapshots.js";
 
@@ -420,6 +421,19 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
           }
         } catch (err) {
           logError("Portfolio Coordinator KPI sync failed", { period: quarter.period, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+    }
+
+    // Portfolio Associate, from 2027-Q1.
+    if (isLeadSimpleConnected() && isRentEngineConnected()) {
+      for (const quarter of quartersToRefresh(now)) {
+        try {
+          if ((await getKpiDefinitionIdsByName(ASSOCIATE_ROLE, "Inquiry Response", quarter.period)).length > 0) {
+            await syncPortfolioAssociateKpis(writeSnapshotForEveryDisplayGroup, quarter.period, quarter.from, quarter.to, quarter.asOf);
+          }
+        } catch (err) {
+          logError("Portfolio Associate KPI sync failed", { period: quarter.period, error: err instanceof Error ? err.message : String(err) });
         }
       }
     }

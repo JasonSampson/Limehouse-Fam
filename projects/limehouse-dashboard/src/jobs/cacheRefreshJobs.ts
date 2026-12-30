@@ -65,6 +65,7 @@ import { syncBookkeepingKpis, BOOKKEEPER_ROLE, BOOKKEEPING_2027 } from "./bookke
 import { syncPortfolioCoordinatorKpis, COORDINATOR_ROLE, COORDINATOR_2027 } from "./portfolioCoordinatorSync.js";
 import { syncPortfolioAssociateKpis, ASSOCIATE_ROLE } from "./portfolioAssociateSync.js";
 import { syncPortfolioSupportKpis, SUPPORT_ROLE, SUPPORT_2027 } from "./portfolioSupportSync.js";
+import { syncPortfolioManagerKpis, saveCurrentListings, MANAGER_ROLE, MANAGER_2027 } from "./portfolioManagerSync.js";
 import { fetchGoogleReviewSummary } from "../google/placesClient.js";
 import { upsertTodaySnapshot } from "../db/googleReviewSnapshots.js";
 
@@ -452,7 +453,27 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
       }
     }
 
-    // Portfolio Manager
+    // Listing dates, for Days on Market. Saved all the time, since a home
+    // leased in 2027 may have been listed well before.
+    try {
+      await saveCurrentListings();
+    } catch (err) {
+      logError("Could not save listing dates", { error: err instanceof Error ? err.message : String(err) });
+    }
+
+    // Portfolio Manager, from 2027-Q1.
+    for (const quarter of quartersToRefresh(now)) {
+      try {
+        if ((await getKpiDefinitionIdsByName(MANAGER_ROLE, "Owner Retention", quarter.period)).length > 0) {
+          await syncPortfolioManagerKpis(writeSnapshotForEveryDisplayGroup, quarter.period, quarter.from, quarter.to, quarter.asOf);
+        }
+      } catch (err) {
+        logError("Portfolio Manager KPI sync failed", { period: quarter.period, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    // Portfolio Manager, before 2027.
+    const olderManager = period < MANAGER_2027;
     const [allUnits, activeLeases, excludedPropertyIds] = await Promise.all([
       fetchActiveManagedUnits(),
       fetchActiveLeases(),
@@ -460,21 +481,25 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
     ]);
     const units = allUnits.filter((u) => !excludedPropertyIds.has(String(u.PropertyId)));
     const occupancy = summarizeOccupancy(units.length, activeLeases);
-    await writeSnapshotForEveryDisplayGroup(
-      "portfolio_manager", "Portfolio Occupancy Rate", period, periodStart, periodEnd,
-      true, occupancy.occupancyRatePercent, 95, true, "buildium"
-    );
+    if (olderManager) {
+      await writeSnapshotForEveryDisplayGroup(
+        "portfolio_manager", "Portfolio Occupancy Rate", period, periodStart, periodEnd,
+        true, occupancy.occupancyRatePercent, 95, true, "buildium"
+      );
+    }
 
     const balances = await fetchOutstandingBalances();
     const delinquencyRate = summarizeDelinquencyRate(balances, activeLeases);
-    await writeSnapshotForEveryDisplayGroup(
-      "portfolio_manager", "Delinquency Rate", period, periodStart, periodEnd,
-      delinquencyRate.ratePercent !== null, delinquencyRate.ratePercent, 3, false, "buildium"
-    );
+    if (olderManager) {
+      await writeSnapshotForEveryDisplayGroup(
+        "portfolio_manager", "Delinquency Rate", period, periodStart, periodEnd,
+        delinquencyRate.ratePercent !== null, delinquencyRate.ratePercent, 3, false, "buildium"
+      );
+    }
 
     // Lease Renewal Rate is a fixed trailing-12-month window (the vendor's
     // own label reads "(12 mo)"), scoped by each process's created_at.
-    if (isLeadSimpleConnected()) {
+    if (olderManager && isLeadSimpleConnected()) {
       const renewalWindowStart = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
       const renewalProcesses = await fetchLeaseRenewalProcesses();
       if (renewalProcesses.connected && renewalProcesses.data) {
@@ -490,10 +515,12 @@ export async function runTeamPerformanceKpisSync(): Promise<Record<string, unkno
       const leasingPerf = await getOrFetchLeasingPerformanceForAllUnits(monthStart, monthEnd);
       if (leasingPerf.connected && leasingPerf.rows) {
         const dom = summarizeDaysOnMarket(leasingPerf.rows);
-        await writeSnapshotForEveryDisplayGroup(
-          "portfolio_manager", "Days on Market", period, periodStart, periodEnd,
-          dom.avgDaysOnMarket !== null, dom.avgDaysOnMarket, 21, false, "rent_engine"
-        );
+        if (olderManager) {
+          await writeSnapshotForEveryDisplayGroup(
+            "portfolio_manager", "Days on Market", period, periodStart, periodEnd,
+            dom.avgDaysOnMarket !== null, dom.avgDaysOnMarket, 21, false, "rent_engine"
+          );
+        }
 
         // Portfolio Assistant — no-ops until a matching KPI definition
         // exists (getKpiDefinitionIdsByName finds none), starts writing

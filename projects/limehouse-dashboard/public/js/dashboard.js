@@ -1600,7 +1600,7 @@ async function handleTileClick(tileId) {
   // ADDED 2026-07-28, per Jason directly: same year-to-date window as the
   // Doors Lost/Churn tile's own count, so this always matches what's shown.
   const DOORS_LOST_NOTE =
-    "Estimated from the most recent lease end date on each currently-inactive property — Buildium has no real \"date this property was dropped\" field. A property counts as \"lost\" if that estimated date falls within this calendar year. Likely undercounts properties that never had a Buildium lease on file to estimate from.";
+    "Estimated for each currently-inactive property from the management end date in Buildium, or a date you have given, or else the most recent lease end date. Buildium has no real \"date this property was dropped\" field. A property counts as \"lost\" if that estimated date falls within this calendar year. Likely undercounts properties that never had a Buildium lease on file to estimate from.";
 
   if (tileId === "doors-lost") {
     const year = new Date().getFullYear();

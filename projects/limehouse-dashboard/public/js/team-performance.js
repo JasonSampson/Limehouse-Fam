@@ -504,6 +504,44 @@ function isNoBonusRole(role) {
 // Everything that moves each figure, shown on the KPI itself. These describe
 // src/kpi/portfolioCoordinator.ts: change the two together.
 const KPI_AFFECTS = {
+  "Portfolio Manager": {
+    "Portfolio Occupancy Rate": [
+      "A unit is occupied when Buildium shows an active lease with a tenant on it.",
+      "Counted like the Dashboard tile: only properties active in Buildium, less any on its list of owners leaving.",
+      "It is the figure as of the last refresh. A finished quarter keeps its last one.",
+    ],
+    "Lease Renewal Rate": [
+      "Lease renewal files in LeadSimple opened in the last 12 months.",
+      "Lease Renewed counts as renewed. Relisting, selling, leaving management and non-renewal count against.",
+      "Files still at Upcoming or Send Lease aren't counted yet.",
+    ],
+    "Owner Retention": [
+      "An owner is gone once none of their properties is active in Buildium. Co-owners count as one.",
+      "An owner who arrived in the last 12 months isn't compared yet.",
+      "A sale doesn't count: move the property's renewal file to \"Owner Selling Property\" in LeadSimple.",
+      "The leaving date is the management agreement end date in Buildium. If that is blank, a date you've given for the property, or else the last lease's end date. So fill in the end date before making a property inactive.",
+      "A property that never had a lease can't be dated, so its owner isn't counted either way.",
+      "A finished quarter keeps its last figure, so record sales and end dates before the quarter ends.",
+    ],
+    "Days on Market": [
+      "Starts on the listing date in Buildium. Re-listing the same vacancy doesn't restart it.",
+      "Stops on the day the new lease is entered in Buildium, so enter it when it is signed.",
+      "The average is rounded up to a whole day.",
+      "A home must be listed in Buildium to count.",
+    ],
+    "Delinquency Rate": [
+      "Recorded on the 30th of each month (the last day of February), using the last refresh that day. It is not changed afterwards.",
+      "Counts what is still unpaid from the last 30 days. Older balances aren't counted.",
+      "Enter payments in Buildium by 6 PM Eastern that day to be sure they count.",
+    ],
+    "Google Reviews Generated": [
+      "Rows on the tracker's Google Reviews tab with \"Portfolio Manager\" as the role, counted by review date.",
+      "Updates when the tracker is uploaded on the Business Development Manager tab.",
+      "A finished month with none listed counts as 0.",
+      "A number typed here for a month replaces the tracker's number for that month.",
+      "Judged on the quarter's total.",
+    ],
+  },
   "Portfolio Support Specialist": {
     "Task Completion Rate": [
       "Every LeadSimple task assigned to the specialist, except emails LeadSimple sends by itself.",
@@ -929,6 +967,39 @@ Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
     { label: "Process", key: "processName" },
     { label: "Due", render: (r) => formatMMDDYYYY(r.dueDate) },
     { label: "Done", render: (r) => (r.completedDate ? formatMMDDYYYY(r.completedDate) : "not yet") },
+  ],
+});
+
+// Portfolio Manager records.
+Object.assign(BOOKKEEPING_EXPLAIN_COLUMNS, {
+  managerOccupancy: [
+    { label: "Property", render: (r) => r.propertyAddress ?? "—" },
+    { label: "Unit", render: (r) => r.unitNumber ?? "—" },
+    { label: "Occupied", render: (r) => (r.occupied ? "yes" : "no") },
+  ],
+  managerRenewals: [
+    { label: "Property", key: "address" },
+    { label: "File opened", render: (r) => formatShortMonthDayYear(r.createdAt) },
+    { label: "Stage", key: "stage" },
+    { label: "Renewed", render: (r) => (r.renewed ? "yes" : "no") },
+  ],
+  managerRetention: [
+    { label: "Owner", key: "owner" },
+    { label: "Property", key: "properties" },
+    { label: "Left", render: (r) => formatMMDDYYYY(r.leftDate) },
+    { label: "Reason", key: "reason" },
+    { label: "Counts", render: (r) => (r.status === "sold" ? "not counted" : "against") },
+  ],
+  managerDays: [
+    { label: "Property", key: "address" },
+    { label: "Listed", render: (r) => (r.listedDate ? formatMMDDYYYY(r.listedDate) : "no listing saved") },
+    { label: "Lease signed", render: (r) => formatMMDDYYYY(r.signedDate) },
+    { label: "Days", render: (r) => r.days ?? "not counted" },
+  ],
+  managerDelinquency: [
+    { label: "Recorded", render: (r) => formatMMDDYYYY(r.monthEnd) },
+    { label: "Property", key: "address" },
+    { label: "Unpaid", render: (r) => formatCurrency(r.amount) },
   ],
 });
 

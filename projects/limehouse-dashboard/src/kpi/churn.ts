@@ -1,5 +1,6 @@
 import type { BuildiumOwner, BuildiumProperty, BuildiumLease } from "../buildium/client.js";
 import { roundPercent } from "../lib/rounding.js";
+import { OWNER_DATES } from "./ownerDates.js";
 
 // Doors Added (Occupancy & Doors section). CONFIRMED LIVE 2026-07-03:
 // ManagementAgreementStartDate on /rentals/owners records is a real,
@@ -374,7 +375,8 @@ export function estimatePropertyLossDates(
   const estimates: PropertyLossEstimate[] = [];
   for (const property of realInactiveProperties) {
     const key = String(property.Id);
-    const estimatedLossDate = endDateByProperty.get(key) ?? latestLeaseToDateByProperty.get(key);
+    const estimatedLossDate =
+      endDateByProperty.get(key) ?? OWNER_DATES.get(property.Id)?.left ?? latestLeaseToDateByProperty.get(key);
     // A property with no real end date AND no lease record has nothing to
     // derive a loss date from — this is the documented undercount, not a
     // gap to paper over with a guess (e.g. "assume today" or "assume the

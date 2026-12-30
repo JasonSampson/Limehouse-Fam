@@ -28,6 +28,17 @@ import {
   ASSOCIATE_2027,
 } from "../jobs/portfolioAssociateSync.js";
 import { loadSupportTaskRows, loadOverdueRows, SUPPORT_ROLE, SUPPORT_2027 } from "../jobs/portfolioSupportSync.js";
+import {
+  loadDaysRows,
+  loadOccupancy,
+  loadRenewals,
+  loadRetention,
+  MANAGER_ROLE,
+  MANAGER_2027,
+} from "../jobs/portfolioManagerSync.js";
+import { getDelinquencyMonths } from "../db/managerRepository.js";
+import { missedMonths } from "../kpi/portfolioManager.js";
+import { nyDateOnly } from "../kpi/businessHours.js";
 import { getPayoutExcuses, savePayoutExcuse, removePayoutExcuse } from "../db/payoutExcuses.js";
 import { getChecks } from "../db/reconciliationChecks.js";
 import {
@@ -199,6 +210,7 @@ const KPI_EXPLAIN_FORMULAS: Record<string, string> = {
   "New-Management & Move-In Inspections": "Move-in and property onboarding inspection tasks due this quarter.",
   "Resident Inspect Orders": "Resident Inspect tasks due this quarter.",
   "Overdue Tasks at Month-End": "Tasks still open and overdue at the end of each month's last business day.",
+  "Owner Retention": "Owners still with Limehouse, out of those from 12 months ago.",
   "Renewal Offer Timeliness": "Share of renewal offers sent at least 90 days before the lease ends.",
   "Invoice Processing Time": "Bills whose deadline (due date plus 7 days) fell in this quarter. Late ones are listed first; a bill still unpaid counts as late.",
   "Owner Disbursement Timeliness": "Owner Draw payouts, one per property. First round by the 12th (later if needed to allow 5 business days after the 5th), second by the 20th, never due on a weekend or holiday. Excused payouts are left out of the figure.",
@@ -462,6 +474,87 @@ teamPerformanceRoutes.get("/api/team-performance/kpi-explain/:kpiName", requireL
           if (!(err instanceof StillLoadingError)) throw err;
           res.status(503).json({ error: err.message });
         }
+        return;
+      }
+    }
+    if (role === MANAGER_ROLE && periodForExplain(quarterParam) >= MANAGER_2027) {
+      const fullQuarter = quarterLabelToDateRange(periodForExplain(quarterParam));
+      const usDate = (d: string) =>
+        new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+      const unread = "LeadSimple couldn't be read, so there is nothing to show right now.";
+      if (kpiName === "Portfolio Occupancy Rate") {
+        const [{ units, activeLeases }, properties] = await Promise.all([loadOccupancy(), fetchProperties()]);
+        res.json({
+          kpiName,
+          formula: "Occupied units out of all managed units, as they stand today. A unit is occupied when it has an active lease with a tenant on it.",
+          columns: "managerOccupancy",
+          rows: withPropertyAddress(unitStatusRows(units, activeLeases), propertyAddressById(properties)),
+        });
+        return;
+      }
+      if (kpiName === "Lease Renewal Rate") {
+        const renewals = await loadRenewals(to);
+        res.json({
+          kpiName,
+          formula: renewals
+            ? `Renewal files opened in the 12 months to ${usDate(to)} that have been decided: ${renewals.renewedCount} of ${renewals.decidedCount} renewed. Files still in progress aren't counted.`
+            : unread,
+          columns: "managerRenewals",
+          rows: renewals?.rows ?? [],
+        });
+        return;
+      }
+      if (kpiName === "Owner Retention") {
+        const [retention, properties] = await Promise.all([loadRetention(to), fetchProperties()]);
+        const addresses = propertyAddressById(properties);
+        res.json({
+          kpiName,
+          formula: retention
+            ? `${retention.kept} of ${retention.kept + retention.lost} owners from 12 months before ${usDate(to)} are still with Limehouse. ${retention.sold} who sold are not counted. Listed below: owners who left or sold.${to < new Date().toISOString().slice(0, 10) ? " This quarter is over and the list is worked out from today's records, so it can differ from the saved figure." : ""}`
+            : unread,
+          columns: "managerRetention",
+          rows: (retention?.rows ?? [])
+            .filter((r) => r.status !== "kept")
+            .sort((a, b) => (b.leftDate ?? "").localeCompare(a.leftDate ?? ""))
+            .map((r) => ({ ...r, properties: r.propertyIds.map((id) => addresses.get(String(id)) ?? String(id)).join(", ") })),
+        });
+        return;
+      }
+      if (kpiName === "Days on Market") {
+        const [rows, properties] = await Promise.all([loadDaysRows(from, to), fetchProperties()]);
+        const addresses = propertyAddressById(properties);
+        res.json({
+          kpiName,
+          formula: "Leases signed this quarter, counted from the day the home was listed. A lease with no saved listing, such as a tenant already in place, isn't counted.",
+          columns: "managerDays",
+          rows: rows.map((r) => ({ ...r, address: addresses.get(String(r.propertyId)) ?? String(r.propertyId) })),
+        });
+        return;
+      }
+      if (kpiName === "Delinquency Rate") {
+        const [months, properties] = await Promise.all([
+          getDelinquencyMonths(fullQuarter.from, fullQuarter.to),
+          fetchProperties(),
+        ]);
+        const addresses = propertyAddressById(properties);
+        const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+        const totals = months.map(
+          (m) => `${usDate(m.monthEnd)}: ${money(m.owed)} of ${money(m.rentRoll)} = ${((m.owed / m.rentRoll) * 100).toFixed(1)}%`
+        );
+        res.json({
+          kpiName,
+          formula: [
+            months.length === 0
+              ? "Nothing recorded yet. Each month is recorded on the 30th (the last day of February)."
+              : `Rent and charges from the last 30 days still unpaid. ${totals.join("; ")}.`,
+            ...missedMonths(fullQuarter.from, fullQuarter.to, nyDateOnly(new Date().toISOString()), months.map((m) => m.monthEnd))
+              .map((d) => `${usDate(d)} was not recorded and is left out of the average.`),
+          ].join(" "),
+          columns: "managerDelinquency",
+          rows: months.flatMap((m) =>
+            m.leases.map((l) => ({ monthEnd: m.monthEnd, address: addresses.get(l.propertyId) ?? l.propertyId, amount: l.amount }))
+          ),
+        });
         return;
       }
     }

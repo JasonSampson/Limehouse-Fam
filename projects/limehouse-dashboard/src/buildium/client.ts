@@ -218,6 +218,8 @@ const buildiumLeaseSchema = z.object({
   // occupancy.ts for the full derivation and why /leases/renewals wasn't
   // usable here).
   LastUpdatedDateTime: z.string().nullable().optional(),
+  // When the lease record was made: within a day of signing.
+  CreatedDateTime: z.string().nullable().optional(),
   // MoveOutData — ADDED 2026-07-12 for the Apps Per Vacancy drill-down.
   // CONFIRMED LIVE real field, one entry per tenant on the lease, each
   // with its own NoticeGivenDate — the date the outgoing tenant actually
@@ -340,6 +342,18 @@ export async function fetchAllTenantsWithLeases(): Promise<BuildiumTenantWithLea
   return buildiumGetAllPages<BuildiumTenantWithLeases>("/leases/tenants", buildiumTenantWithLeasesListSchema);
 }
 
+// Homes listed for rent right now. Buildium drops a listing once it comes
+// down, so the listing date has to be saved while it is up.
+const rentalListingSchema = z.object({
+  ListingDate: z.string().nullable(),
+  Unit: z.object({ Id: z.number() }),
+});
+export type BuildiumRentalListing = z.infer<typeof rentalListingSchema>;
+
+export async function fetchRentalListings(): Promise<BuildiumRentalListing[]> {
+  return buildiumGetAllPages<BuildiumRentalListing>("/rentals/units/listings", z.array(rentalListingSchema));
+}
+
 // ============================================================================
 // Outstanding balances / delinquency
 // ============================================================================
@@ -361,6 +375,7 @@ const buildiumOutstandingBalanceSchema = z.object({
   LeaseId: z.number(),
   PropertyId: z.number(),
   TotalBalance: z.number(),
+  Balance0To30Days: z.number().optional(),
   EvictionPendingDate: z.string().nullable(),
   Balances: z.array(buildiumOutstandingBalanceByGlSchema).nullable(),
 });
@@ -374,6 +389,8 @@ export interface LeaseBalance {
   leaseId: string;
   propertyId: string;
   balance: number;
+  // The part charged in the last 30 days.
+  balance0To30?: number;
   evictionPendingDate: string | null;
   balancesByGl: LeaseBalanceByGl[];
 }
@@ -387,6 +404,7 @@ export async function fetchOutstandingBalances(): Promise<LeaseBalance[]> {
     leaseId: String(r.LeaseId),
     propertyId: String(r.PropertyId),
     balance: r.TotalBalance,
+    balance0To30: r.Balance0To30Days,
     evictionPendingDate: r.EvictionPendingDate,
     balancesByGl: (r.Balances ?? []).map((b) => ({ glAccountId: b.GlAccountId, balance: b.TotalBalance })),
   }));
